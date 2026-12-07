@@ -8,12 +8,28 @@
 import sys
 import os
 from unittest.mock import patch
+
+from bs4 import BeautifulSoup
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scrapers.base_scraper import BaseScraper
 from scrapers.remoteok_scraper import RemoteOKScraper
 from scrapers.hackernews_scraper import HackerNewsScraper
 from scrapers.yc_scraper import YCScraper
+from scrapers.wellfound_scraper import WellfoundScraper
+
+
+def test_wellfound_selects_job_links_from_html():
+    soup = BeautifulSoup(
+        """
+        <a href="/about">About Swift internships</a>
+        <article><a href="/jobs/42"><span>Junior iOS Developer</span></a> Remote</article>
+        """,
+        "html.parser",
+    )
+    jobs = WellfoundScraper()._extract_jobs_from_soup(soup, set())
+    assert [job["url"] for job in jobs] == ["https://wellfound.com/jobs/42"]
 
 
 def test_yc_fallback_requires_configured_key(monkeypatch):
