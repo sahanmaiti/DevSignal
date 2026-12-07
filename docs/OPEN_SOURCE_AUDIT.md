@@ -32,11 +32,11 @@ Keep the Python modules and root runners together. Imports, working directories,
 
 ### Dependency triage
 
-The initial pip-audit 2.10.1 scan covered the original pins with bcrypt added for authentication. It flagged ten packages. Eight same-major updates reduced the resolved environment to three flagged packages. The final scan returned six records representing five distinct advisory IDs across 71 installed application and test distributions. Advisory counts can overlap and change. Run the scheduled workflow again before release.
+The initial pip-audit 2.10.1 scan covered the original pins with bcrypt added for authentication. It flagged ten packages. Eight same-major updates reduced the resolved environment to three flagged packages. That scan returned six records representing five distinct advisory IDs across 71 installed application and test distributions. Advisory counts can overlap and change. Run the scheduled workflow again before release.
 
 - **python-jose 3.5.0** — PYSEC-2026-4298. Review key type confusion against the current fixed HS256 configuration. Keep signing material independent of public keys and verify rejected algorithms. The scan listed no fixed version.
 - **ecdsa 0.19.2** — PYSEC-2026-1325. Assess timing exposure if introducing elliptic-curve signing. The current token path uses HMAC. The scan listed no fixed version.
-- **Soup Sieve 2.10** — CVE-2026-126190, CVE-2026-126191 and CVE-2026-126193. Evaluate the suggested major upgrades with representative HTML fixtures and bounded parsing workloads. Review whether selectors or documents can be attacker-controlled.
+- **Soup Sieve 2.10** — CVE-2026-126190, CVE-2026-126191 and CVE-2026-126193. PR #1 subsequently upgraded to 4.1.4 after enabling the dependency graph exposed these findings in dependency review. A synthetic Wellfound fixture checks CSS selection through Beautiful Soup.
 
 The full audit workflow should report outstanding advisories until remediated. Keep exceptions explicit, time-limited and reviewed. The project pins direct and many transitive packages, but lacks a hash-verified lock. Evaluate reproducibility across macOS and Linux before introducing new dependency tooling.
 

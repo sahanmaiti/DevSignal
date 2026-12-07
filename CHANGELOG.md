@@ -14,7 +14,7 @@ User-visible and maintainer-facing changes are recorded here from this audit onw
 ### Changed
 
 - Documented SQL bootstrap and clarified the missing license file. Owner confirmation is pending.
-- Declared the bcrypt backend already required by Passlib and updated eight Python security pins. Remaining advisory triage is tracked in the [audit](docs/OPEN_SOURCE_AUDIT.md).
+- Declared the bcrypt backend already required by Passlib and updated eight Python security pins. The Soup Sieve 4.1.4 upgrade addresses the selector vulnerabilities flagged by dependency review. Advisory triage is tracked in the [audit](docs/OPEN_SOURCE_AUDIT.md).
 - Compose now publishes PostgreSQL, Redis and n8n on loopback. Review remote access before upgrading. Set `POSTGRES_PASSWORD` consistently with the database role and connection URL. Existing volumes retain their credentials.
 
 ### Security
