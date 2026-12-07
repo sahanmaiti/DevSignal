@@ -57,3 +57,8 @@ schema_diff.diff
 *_schema.sql
 !storage/schema.sql
 **/xcuserdata/
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.dump
+.pytest_cache/

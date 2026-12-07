@@ -1,0 +1,29 @@
+name: Bug report
+description: Report reproducible behavior in the pipeline, API, iOS client or setup.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities or exposed data, follow [SECURITY.md](https://github.com/sahanmaiti/DevSignal/blob/main/SECURITY.md) privately.
+        Use synthetic examples. Remove tokens, contact details, database URLs and application notes.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal steps to reproduce
+      description: Include the command or screen and any synthetic input.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior
+      description: Include a redacted error or screenshot if relevant.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Revision and environment
+      description: Commit or tag, OS and relevant Python, database, Xcode or device versions.
+    validations:
+      required: true

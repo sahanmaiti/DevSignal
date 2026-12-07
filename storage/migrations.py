@@ -30,7 +30,6 @@ def run_migrations():
     print("DevSignal — Database Migrations")
     print("=" * 50)
     print(f"\nSchema file: {schema_path}")
-    print(f"Database:    {DATABASE_URL[:45]}...\n")
 
     # Verify the schema file exists before trying to connect
     if not os.path.exists(schema_path):
