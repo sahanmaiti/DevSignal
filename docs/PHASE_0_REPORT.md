@@ -1,5 +1,7 @@
 # DevSignal — Phase 0 Verification Report
 
+> Historical snapshot. For current setup use the [README](../README.md) and [migration guide](MIGRATIONS.md).
+
 Auditor: Claude Opus 4.6
 Date: 2026-07-24
 Commit under review: e02d1fa ("Project Recovery")

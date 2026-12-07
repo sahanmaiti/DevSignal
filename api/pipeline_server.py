@@ -38,16 +38,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import JSONResponse
 
+from config.settings import PIPELINE_API_KEY
+
 # ── Config ────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).parent.parent
 PIPELINE_SCRIPT = PROJECT_ROOT / "run_pipeline.sh"
 PYTHON_BIN      = PROJECT_ROOT / "venv" / "bin" / "python"
-
-# Simple API key — read from .env or use default for local dev
-# n8n will send this in the X-API-Key header
-from dotenv import load_dotenv
-load_dotenv()
-API_KEY = os.getenv("PIPELINE_API_KEY", "devsignal-local-key")
 
 # ── State tracking ────────────────────────────────────────────────────────
 _last_run = {
@@ -71,7 +67,7 @@ app = FastAPI(
 
 def verify_key(x_api_key: str | None) -> None:
     """Raises 401 if the API key header is missing or wrong."""
-    if not x_api_key or x_api_key != API_KEY:
+    if not x_api_key or x_api_key != PIPELINE_API_KEY:
         raise HTTPException(
             status_code=401,
             detail="Invalid or missing X-Api-Key header"
@@ -233,7 +229,6 @@ if __name__ == "__main__":
     print("  DevSignal Pipeline API")
     print("=" * 50)
     print(f"  Project root: {PROJECT_ROOT}")
-    print(f"  API Key:      {API_KEY[:8]}...")
     print(f"  Docs:         http://localhost:8000/docs")
     print("=" * 50)
     print()

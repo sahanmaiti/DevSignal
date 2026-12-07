@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security and sensitive data
+    url: https://github.com/sahanmaiti/DevSignal/security/policy
+    about: Read the private reporting instructions before sharing details.

@@ -1,20 +1,4 @@
-# docker-compose.yml
-#
-# PURPOSE:
-#   Defines and runs two services as Docker containers:
-#     1. postgres  — the DevSignal database
-#     2. n8n       — the automation engine (used in Phase 7)
-#
-# USAGE:
-#   Start both services:     docker compose up -d
-#   Stop both services:      docker compose down
-#   Stop AND delete data:    docker compose down -v   ← WARNING: wipes database
-#   View live logs:          docker compose logs -f
-#   View one service logs:   docker compose logs -f postgres
-#   Check health:            docker compose ps
-#
-# PLACEMENT: project root — ~/projects/devsignal/docker-compose.yml
-
+# Local services. See docs/SELF_HOSTING.md before exposing ports or enabling n8n.
 services:
 
   # ────────────────────────────────────────────────────────────────────────
@@ -41,14 +25,10 @@ services:
     environment:
       POSTGRES_DB: devsignal # name of the database to create
       POSTGRES_USER: radar # username your Python code logs in as
-      POSTGRES_PASSWORD: radar_pass # password — change this if deploying publicly
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-radar_pass}"
 
-    # Port mapping: "HOST:CONTAINER"
-    # Left side (5432) = port on your Mac
-    # Right side (5432) = port inside the container
-    # This means: localhost:5432 on your Mac → Postgres inside the container
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
 
     # Volumes: persistent storage that survives container deletion
     volumes:
@@ -72,8 +52,7 @@ services:
 
   # ────────────────────────────────────────────────────────────────────────
   # SERVICE 2: n8n workflow automation
-  # Not used until Phase 7, but we set it up now so it's ready.
-  # n8n will orchestrate running scrapers every 12 hours automatically.
+  # Optional. Configure the editor account and review imported workflows first.
   # ────────────────────────────────────────────────────────────────────────
   n8n:
     image: n8nio/n8n:latest
@@ -89,7 +68,7 @@ services:
         condition: service_healthy
 
     ports:
-      - "5678:5678" # n8n web UI → open http://localhost:5678
+      - "127.0.0.1:5678:5678" # n8n web UI → open http://localhost:5678
 
     environment:
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
@@ -99,24 +78,23 @@ services:
       DB_POSTGRESDB_PORT: 5432
       DB_POSTGRESDB_DATABASE: devsignal
       DB_POSTGRESDB_USER: radar
-      DB_POSTGRESDB_PASSWORD: radar_pass
+      DB_POSTGRESDB_PASSWORD: "${POSTGRES_PASSWORD:-radar_pass}"
 
       N8N_BASIC_AUTH_ACTIVE: "true"
       N8N_BASIC_AUTH_USER: admin
-      N8N_BASIC_AUTH_PASSWORD: devsignal2024
+      N8N_BASIC_AUTH_PASSWORD: "${N8N_BASIC_AUTH_PASSWORD:-}"
 
       WEBHOOK_URL: "http://localhost:5678"
       GENERIC_TIMEZONE: "Asia/Kolkata"
 
-      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN}"
-      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
 
     volumes:
       # n8n's own config and workflow storage
       - n8n_data:/home/node/.n8n
 
-      # Mount the entire project folder into the container at /app
-      # This lets n8n run your Python scripts with: Execute Command → python /app/run_scraper.py
+      # Trusted local workflows can access project files, including local configuration.
       - .:/app
 
     working_dir: /app
@@ -130,7 +108,7 @@ services:
     container_name: devsignal_redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:

@@ -27,7 +27,7 @@
           "parameters": [
             {
               "name": "X-Api-Key",
-              "value": "devsignal-local-key-2024"
+              "value": "CONFIGURE_PRIVATE_HEADER_CREDENTIAL"
             }
           ]
         },
