@@ -1,0 +1,20 @@
+name: Improvement proposal
+description: Suggest a feature, documentation change or maintenance task.
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Who encounters the problem and what are they trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Smallest change that would help and how to verify it
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Alternatives and trade-offs
+      description: Consider provider terms, data exposure, quota, compatibility and ongoing maintenance.

@@ -7,6 +7,7 @@
 
 import sys
 import os
+from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from processors.domain_finder   import (
@@ -60,16 +61,15 @@ def test_find_domain_from_direct_url():
     domain = find_domain(job)
     assert domain == "stripe.com"
 
-def test_find_domain_returns_none_for_job_board():
+@patch("processors.domain_finder._domain_resolves", return_value=False)
+def test_find_domain_returns_none_for_job_board(resolves):
     job = {
         "company":    "Stripe",
         "apply_link": "https://linkedin.com/jobs/view/123",
     }
     domain = find_domain(job)
-    # Job board URL → should try company name guessing
-    # stripe.com likely resolves, so this might return "stripe.com"
-    # but the logic is correct either way
-    assert domain is None or "stripe" in (domain or "")
+    assert domain is None
+    resolves.assert_any_call("stripe.com")
 
 
 # ── LinkedIn name extraction ─────────────────────────────────────────────

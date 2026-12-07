@@ -7,11 +7,29 @@
 
 import sys
 import os
+from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scrapers.base_scraper import BaseScraper
 from scrapers.remoteok_scraper import RemoteOKScraper
 from scrapers.hackernews_scraper import HackerNewsScraper
+from scrapers.yc_scraper import YCScraper
+
+
+def test_yc_fallback_requires_configured_key(monkeypatch):
+    scraper = YCScraper()
+    with patch.object(scraper, "_fetch_via_api", return_value=[]), patch.object(
+        scraper.session, "post"
+    ) as post:
+        monkeypatch.delenv("YC_ALGOLIA_API_KEY", raising=False)
+        assert scraper.fetch_jobs() == []
+        post.assert_not_called()
+
+        monkeypatch.setenv("YC_ALGOLIA_API_KEY", "fixture")
+        post.return_value.status_code = 200
+        post.return_value.json.return_value = {"results": [{"hits": []}]}
+        assert scraper.fetch_jobs() == []
+        assert post.call_args.kwargs["headers"]["x-algolia-api-key"] == "fixture"
 
 
 class ConcreteTestScraper(BaseScraper):
