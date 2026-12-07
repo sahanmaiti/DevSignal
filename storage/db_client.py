@@ -31,7 +31,6 @@ class DBClient:
 
     def __init__(self, min_connections: int = 1, max_connections: int = 5):
         print(f"[DB] Connecting to PostgreSQL...")
-        print(f"[DB] URL: {DATABASE_URL[:45]}...")
 
         try:
             self._pool = pool.ThreadedConnectionPool(

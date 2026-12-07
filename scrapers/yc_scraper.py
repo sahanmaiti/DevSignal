@@ -87,16 +87,16 @@ class YCScraper(BaseScraper):
             return []
 
     def _fetch_via_html(self) -> list[dict]:
-        """
-        Falls back to parsing the Algolia-powered search if the API is blocked.
-        Uses the public Algolia index that powers workatastartup.com.
-        """
+        """Use the optional search fallback with an operator-supplied key."""
+        api_key = os.getenv("YC_ALGOLIA_API_KEY")
+        if not api_key:
+            return []
+
         try:
-            # YC uses Algolia internally — we can query it directly
             algolia_url = "https://45bwzj1sgc-dsn.algolia.net/1/indexes/*/queries"
 
             headers = {
-                "x-algolia-api-key":    "0b9f487fcb29d0dda421a1bf86c3ae59",
+                "x-algolia-api-key": api_key,
                 "x-algolia-application-id": "45BWZJ1SGC",
                 "Content-Type": "application/json",
             }
@@ -219,6 +219,9 @@ class YCScraper(BaseScraper):
 # SELF-TEST
 # ─────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    from dotenv import load_dotenv
+
+    load_dotenv()
     print("Testing YC WorkAtAStartup scraper...")
     print("=" * 55)
 

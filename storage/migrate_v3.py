@@ -194,7 +194,6 @@ def run_migration():
     print("  ARCH-1: users + api_keys tables")
     print("  ARCH-3: application→opportunity sync trigger")
     print("=" * 60)
-    print(f"\n  Database: {DATABASE_URL[:50]}...")
 
     try:
         conn = psycopg2.connect(DATABASE_URL)
