@@ -11,7 +11,7 @@ services:
     #   16       = version 16 (stable, widely used)
     #   alpine   = built on Alpine Linux — a tiny 5MB base OS, loads fast,
     #              runs great on Apple Silicon ARM chips
-    image: postgres:16-alpine
+    image: postgres:19-alpine
 
     # A human-friendly name for the container (shows up in Docker Desktop)
     container_name: devsignal_postgres
