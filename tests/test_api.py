@@ -82,9 +82,19 @@ def test_apply_on_fresh_schema(database):
     client = TestClient(app, headers={"X-API-Key": PIPELINE_API_KEY})
     path = f"/jobs/{job_id}/apply"
     first = client.post(path, json={"stage": "applied"})
-    if first.status_code == 500 and "no unique or exclusion constraint matching" in first.text:
-        pytest.xfail("Personal application upsert misses the partial index predicate. See ROADMAP.md.")
     assert first.status_code == 200
     second = client.post(path, json={"stage": "waiting"})
     assert second.status_code == 200
+    assert second.json()["stage"] == "waiting"
     assert second.json()["application_id"] == first.json()["application_id"]
+
+    with database.cursor() as cursor:
+        cursor.execute(
+            "SELECT user_id FROM applications WHERE job_id = %s",
+            (job_id,),
+        )
+        rows = cursor.fetchall()
+        cursor.execute("SELECT applied FROM jobs WHERE id = %s", (job_id,))
+        applied = cursor.fetchone()[0]
+    assert rows == [(None,)]
+    assert applied is True
