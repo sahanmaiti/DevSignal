@@ -1,6 +1,8 @@
 """Exercise HTTP authentication and database queries without starting a live worker."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -98,3 +100,57 @@ def test_apply_on_fresh_schema(database):
         applied = cursor.fetchone()[0]
     assert rows == [(None,)]
     assert applied is True
+
+    application_id = second.json()["application_id"]
+    patched = client.patch(
+        f"/applications/{application_id}",
+        json={"stage": "interview", "notes": "synthetic note"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["application_id"] == application_id
+    assert patched.json()["stage"] == "interview"
+    assert patched.json()["notes"] == "synthetic note"
+    with database.cursor() as cursor:
+        cursor.execute(
+            "SELECT notes FROM applications WHERE id = %s::uuid",
+            (application_id,),
+        )
+        stored_notes = cursor.fetchone()[0]
+    assert stored_notes == "synthetic note"
+
+
+def test_concurrent_personal_apply_keeps_one_row():
+    # Commits on the real pool. The shared fixture would serialize both writes.
+    job_id = None
+    try:
+        with db_client.get_conn() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO jobs (job_hash) VALUES (%s) RETURNING id",
+                    (uuid4().hex,),
+                )
+                job_id = cursor.fetchone()[0]
+
+        start = Barrier(2, timeout=5)
+
+        def submit(stage):
+            start.wait()
+            return db_client.upsert_application(job_id, stage)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(submit, ("applied", "waiting")))
+
+        assert results[0]["id"] == results[1]["id"]
+        with db_client.get_conn() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM applications WHERE job_id = %s",
+                    (job_id,),
+                )
+                count = cursor.fetchone()[0]
+        assert count == 1
+    finally:
+        if job_id is not None:
+            with db_client.get_conn() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
