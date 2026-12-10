@@ -8,7 +8,7 @@ Use a dedicated account and protect the working directory, backups and logs. Kee
 
 | Setting | Use |
 | --- | --- |
-| `DATABASE_URL`, `POSTGRES_PASSWORD` | Local Compose defaults are disposable. For a persistent installation choose a random password **before first initialization**, update both settings and URL-encode the password in the URL. Changing Compose variables alone cannot rotate an existing database role. |
+| `DATABASE_URL`, `POSTGRES_PASSWORD` | Local Compose defaults are disposable. For a persistent installation choose a random password **before first initialization**, update both settings and URL-encode the password in the URL. Changing Compose variables alone cannot rotate an existing database role. Compose and CI stay on PostgreSQL 16 with `/var/lib/postgresql/data`; a newer major needs a new data directory and a rehearsed dump/restore, not an image swap on this volume. |
 | `REDIS_URL` | Use a private Redis instance for queue state, results and statistics. Keep the default database 0 for the local example. |
 | `PIPELINE_API_KEY`, `JWT_SECRET` | Generate two independent secrets. The pipeline key is mandatory at import. An absent JWT secret changes on restart. An explicitly empty value becomes an empty signing key. Rotate any key that appeared in source or logs and restart every process. |
 | `APP_ENV`, `ALLOWED_ORIGINS`, `JWT_EXPIRE_MINUTES` | Use production mode on a persistent host. List exact browser origins separated by commas when needed. Access tokens default to 60 minutes. CORS only controls browsers. |
