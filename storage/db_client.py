@@ -484,7 +484,7 @@ class DBClient:
             cursor.execute("""
                 INSERT INTO applications (job_id, stage)
                 VALUES (%s, %s)
-                ON CONFLICT (job_id)        -- personal-mode partial index
+                ON CONFLICT (job_id) WHERE user_id IS NULL
                 DO UPDATE SET stage = EXCLUDED.stage, updated_at = NOW()
                 RETURNING *
             """, (job_id, stage))

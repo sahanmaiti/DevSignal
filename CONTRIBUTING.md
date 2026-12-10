@@ -28,7 +28,7 @@ python -m pytest -q -rx tests
 docker stop devsignal-tests
 ```
 
-If startup stalls, inspect `docker logs devsignal-tests`. Exit this shell after testing to discard fixture settings. Tests exercise HTTP in process without starting a real queue or calling live providers. The known tracker conflict has a targeted expected failure. Any other failure needs investigation.
+If startup stalls, inspect `docker logs devsignal-tests`. Exit this shell after testing to discard fixture settings. Tests exercise HTTP in process without starting a real queue or calling live providers. The fresh-schema apply test in `tests/test_api.py` must pass, including a repeated submit and a patch. Any failure needs investigation.
 
 For the Swift client, follow [iOS setup](docs/SELF_HOSTING.md#ios-development) and build without signing:
 

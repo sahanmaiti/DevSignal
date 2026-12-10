@@ -11,7 +11,11 @@ services:
     #   16       = version 16 (stable, widely used)
     #   alpine   = built on Alpine Linux — a tiny 5MB base OS, loads fast,
     #              runs great on Apple Silicon ARM chips
-    image: postgres:19-alpine
+    # Stay on 16. PostgreSQL 18+ stores data under a versioned directory, so
+    # a newer image on /var/lib/postgresql/data is not an upgrade. A major
+    # upgrade needs its own data directory and a rehearsed dump/restore.
+    # CI uses the same major (.github/workflows/ci.yml).
+    image: postgres:16-alpine
 
     # A human-friendly name for the container (shows up in Docker Desktop)
     container_name: devsignal_postgres
@@ -32,7 +36,8 @@ services:
 
     # Volumes: persistent storage that survives container deletion
     volumes:
-      # Named volume for actual database files — Docker manages this location
+      # Named volume for actual database files — Docker manages this location.
+      # This path matches PostgreSQL 16. Do not mount it on a newer major.
       - postgres_data:/var/lib/postgresql/data
 
       # Mount our schema file so Postgres runs it automatically on first start.
