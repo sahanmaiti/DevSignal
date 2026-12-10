@@ -50,6 +50,9 @@ wellfound_debug.html
 backup_before_arch_fixes.sql
 iOS/DevSignal/DevSignal.xcodeproj/project.xcworkspace/xcuserdata/sahan.xcuserdatad/UserInterfaceState.xcuserstate
 
+# Local audit notes and evidence. Keep docs/OPEN_SOURCE_AUDIT.md tracked.
+docs/audit/
+
 # pg_dump / schema comparison debug artifacts — never commit these
 devsignal_schema.sql
 devsignal_test_schema.sql

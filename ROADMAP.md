@@ -6,7 +6,7 @@ These are proposed priorities with completion criteria. See the [audit](docs/OPE
 
 - **Credentials and privacy.** Revoke historical database and pipeline credentials, inspect SQL exports and remaining refs privately, verify cleanup and document retention. Test confidential security and conduct contacts from outside the maintainer account.
 - **Rights.** Resolve the previous MIT wording, obtain approval, add the agreed text and verify notices for code and assets.
-- **Application tracking.** A fresh schema returns HTTP 500 on apply. The personal partial unique index has a user predicate missing from the conflict target in `DBClient.upsert_application`. Verify first apply, repeated apply, stage mirroring and isolation from user-specific rows. Turn the expected failure into a passing regression.
+- **Application tracking.** Fresh-schema apply now targets `ON CONFLICT (job_id) WHERE user_id IS NULL`, so a repeated submit keeps one personal application row and the stage trigger still mirrors `jobs.applied`. Account isolation is still open: authenticated identity is ignored on apply, list, and patch, so shared use remains unsafe.
 - **Dependency risk.** Review outstanding advisories against reachable code, exercise parser changes against representative fixtures and document residual risk. Validate hosted CI, reporting, rulesets and Scorecard.
 - **Deployment boundary.** Keep access private. Before offering a shared service, restrict registration, authorize costly operations, isolate records and caches, remove bundled privileged credentials and test cross-account denial. Validate signing secrets at startup.
 
