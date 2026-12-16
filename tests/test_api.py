@@ -6,10 +6,13 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
+import jwt
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from api.auth import create_access_token, decode_access_token
 from api.main import app
-from config.settings import PIPELINE_API_KEY
+from config.settings import JWT_ALGORITHM, PIPELINE_API_KEY
 from storage.db_client import db_client
 
 
@@ -31,6 +34,24 @@ def test_public_health_and_protected_routes():
     headers = {"X-API-Key": PIPELINE_API_KEY}
     assert client.get("/auth/me", headers=headers).status_code == 401
     assert client.get("/jobs?per_page=51", headers=headers).status_code == 422
+
+
+def test_access_token_rejects_unconfigured_algorithm(monkeypatch):
+    secret = "x" * 64
+    monkeypatch.setattr("api.auth.JWT_SECRET", secret)
+
+    token = create_access_token("user-123", "user@example.invalid")
+    assert jwt.get_unverified_header(token)["alg"] == JWT_ALGORITHM
+    assert decode_access_token(token)["sub"] == "user-123"
+
+    alternate_token = jwt.encode(
+        {"sub": "user-123"},
+        secret,
+        algorithm="HS384",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(alternate_token)
+    assert exc_info.value.status_code == 401
 
 
 def test_user_credentials_and_revocation(database):
