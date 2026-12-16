@@ -47,6 +47,7 @@ jobs:
       - run: docker compose config --quiet
       - run: bash -n run_pipeline.sh
       - run: python -m compileall -q ai api config notifications processors scrapers storage tests *.py
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -f storage/schema.sql
       - run: python -m pytest -q -rx tests
 
