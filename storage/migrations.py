@@ -1,13 +1,16 @@
 # storage/migrations.py
 #
 # PURPOSE:
-#   Applies schema.sql to the database.
-#   Safe to run multiple times — IF NOT EXISTS clauses prevent errors.
+#   Applies storage/schema.sql to an empty database. That file is the Day 2
+#   fresh-install head, not an upgrade from older shapes.
+#   Safe to re-run on a database this file already built — statements use
+#   IF NOT EXISTS / OR REPLACE. It does not reconcile a legacy opportunities
+#   database or a Day 1 snapshot. Those paths are Alembic plus
+#   `python -m storage.adopt`. See docs/MIGRATIONS.md.
 #
 # WHEN TO RUN:
 #   - First time setting up on a new machine
-#   - After any change to storage/schema.sql
-#   - If the Docker auto-init didn't run schema.sql for any reason
+#   - If Docker init did not run schema.sql
 #
 # USAGE:
 #   python storage/migrations.py
@@ -20,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config.settings import DATABASE_URL
+from storage.sql_script import apply_sql
 
 
 def run_migrations():
@@ -56,9 +60,8 @@ def run_migrations():
         with open(schema_path, "r") as f:
             schema_sql = f.read()
 
-        with conn.cursor() as cur:
-            print("Applying schema.sql...")
-            cur.execute(schema_sql)
+        print("Applying schema.sql...")
+        apply_sql(conn, schema_sql)
 
         print("\nMigration complete. Tables created/verified:")
 

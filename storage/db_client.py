@@ -29,14 +29,15 @@ class DBClient:
     a new connection for every query.
     """
 
-    def __init__(self, min_connections: int = 1, max_connections: int = 5):
+    def __init__(self, min_connections: int = 1, max_connections: int = 5, dsn: str | None = None):
         print(f"[DB] Connecting to PostgreSQL...")
+        target = dsn or DATABASE_URL
 
         try:
             self._pool = pool.ThreadedConnectionPool(
                 minconn=min_connections,
                 maxconn=max_connections,
-                dsn=DATABASE_URL,
+                dsn=target,
             )
             print(f"[DB] Connection pool ready ({min_connections}-{max_connections} connections)")
 
@@ -97,6 +98,7 @@ class DBClient:
         """
         Inserts a list of job dicts into the jobs table.
         ON CONFLICT (job_hash) DO NOTHING handles cross-run deduplication.
+        Source identity and expiry go through upsert_source_batch and expire_absent.
         """
         if not jobs:
             return 0
@@ -645,6 +647,144 @@ class DBClient:
     # ─────────────────────────────────────────────────────────────────────
     # CLEANUP
     # ─────────────────────────────────────────────────────────────────────
+
+    def upsert_source_batch(self, jobs: list) -> dict:
+        """Match provider id, then job_hash. Keep the existing job id.
+
+        A provider id and a hash that point at different rows are a conflict:
+        neither row is changed. Score, description, and application columns
+        are left alone.
+        """
+        inserted: list[int] = []
+        updated: list[int] = []
+        conflicts: list[dict] = []
+        if not jobs:
+            return {"inserted": inserted, "updated": updated, "conflicts": conflicts}
+
+        with self.get_conn() as conn:
+            with conn.cursor() as cursor:
+                for job in jobs:
+                    outcome, job_id = self._upsert_source_row(cursor, job)
+                    if outcome == "inserted":
+                        inserted.append(job_id)
+                    elif outcome == "updated":
+                        updated.append(job_id)
+                    else:
+                        conflicts.append(
+                            {
+                                "source_job_id": job.get("source_job_id"),
+                                "job_hash": job.get("job_hash"),
+                            }
+                        )
+        return {"inserted": inserted, "updated": updated, "conflicts": conflicts}
+
+    def _upsert_source_row(self, cursor, job: dict) -> tuple[str, int | None]:
+        source = (job.get("job_source") or "")[:50]
+        source_job_id = job.get("source_job_id") or None
+        job_hash = (job.get("job_hash") or "")[:32]
+        source_url = job.get("source_url")
+
+        by_source = None
+        if source_job_id:
+            cursor.execute(
+                """
+                SELECT id
+                FROM jobs
+                WHERE job_source = %s AND source_job_id = %s
+                """,
+                (source, source_job_id),
+            )
+            found = cursor.fetchone()
+            by_source = found[0] if found else None
+
+        cursor.execute("SELECT id FROM jobs WHERE job_hash = %s", (job_hash,))
+        found = cursor.fetchone()
+        by_hash = found[0] if found else None
+
+        if by_source is not None and by_hash is not None and by_source != by_hash:
+            return "conflict", None
+
+        target = by_source if by_source is not None else by_hash
+        if target is not None:
+            cursor.execute(
+                """
+                UPDATE jobs
+                SET last_seen_at = NOW(),
+                    listing_status = 'active',
+                    expired_at = NULL,
+                    job_hash = %s,
+                    source_job_id = COALESCE(%s, source_job_id),
+                    source_url = COALESCE(%s, source_url)
+                WHERE id = %s
+                RETURNING id
+                """,
+                (job_hash, source_job_id, source_url, target),
+            )
+            return "updated", cursor.fetchone()[0]
+
+        cursor.execute(
+            """
+            INSERT INTO jobs (
+                job_source, apply_link, job_hash,
+                company, role, location,
+                remote, visa_sponsorship, experience_req,
+                tech_stack, description_raw,
+                source_job_id, source_url, last_seen_at, listing_status
+            )
+            VALUES (
+                %s, %s, %s,
+                %s, %s, %s,
+                %s, %s, %s,
+                %s, %s,
+                %s, %s, NOW(), 'active'
+            )
+            RETURNING id
+            """,
+            (
+                source,
+                job.get("apply_link", ""),
+                job_hash,
+                (job.get("company") or "")[:200],
+                (job.get("role") or "")[:300],
+                (job.get("location") or "")[:200],
+                (job.get("remote") or "Unknown")[:10],
+                (job.get("visa_sponsorship") or "Unknown")[:10],
+                (job.get("experience_req") or "")[:100],
+                job.get("tech_stack") or "",
+                job.get("description_raw") or "",
+                source_job_id,
+                source_url,
+            ),
+        )
+        return "inserted", cursor.fetchone()[0]
+
+    def expire_absent(self, source: str, seen_keys, refresh_ok: bool) -> int:
+        """Mark this source's unseen active rows expired.
+
+        A failed refresh updates nothing, including rows from other sources.
+        Rows are never deleted.
+        """
+        if not refresh_ok:
+            return 0
+        keys = list(seen_keys)
+        with self.get_conn() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE jobs
+                    SET listing_status = 'expired',
+                        expired_at = NOW()
+                    WHERE job_source = %s
+                      AND listing_status = 'active'
+                      AND NOT (job_hash = ANY(%s))
+                      AND (
+                          source_job_id IS NULL
+                          OR NOT (source_job_id = ANY(%s))
+                      )
+                    """,
+                    (source, keys, keys),
+                )
+                return cursor.rowcount
 
     def close(self):
         """Closes all connections in the pool."""

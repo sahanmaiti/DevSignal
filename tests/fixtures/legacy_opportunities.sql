@@ -1,0 +1,388 @@
+-- Synthetic pre-rename fixture. Not a production clone.
+-- Hosted cutover stays blocked until a real sanitized clone is fingerprinted.
+
+-- storage/schema.sql
+--
+-- PURPOSE:
+--   Defines the complete DevSignal database structure for fresh installs.
+--   Safe to re-run — every statement uses IF NOT EXISTS / OR REPLACE.
+--
+-- TABLE NAMING (ARCH-5):
+-- Main schema for DevSignal.
+-- The primary table is `jobs`.
+-- All application code should reference `jobs` directly.
+--
+-- PLACEMENT: storage/schema.sql
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- EXTENSIONS
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: jobs
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS opportunities (
+
+    id                  SERIAL          PRIMARY KEY,
+
+    date_found          TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    job_source          VARCHAR(50)     NOT NULL DEFAULT '',
+    apply_link          TEXT            NOT NULL DEFAULT '',
+    job_hash            VARCHAR(32)     NOT NULL UNIQUE,
+
+    company             TEXT            NOT NULL DEFAULT '',
+    role                TEXT            NOT NULL DEFAULT '',
+    location            TEXT            NOT NULL DEFAULT '',
+
+    remote              VARCHAR(10)     NOT NULL DEFAULT 'Unknown'
+                            CHECK (remote IN ('Yes', 'No', 'Hybrid', 'Unknown')),
+
+    visa_sponsorship    VARCHAR(10)     NOT NULL DEFAULT 'Unknown'
+                            CHECK (visa_sponsorship IN ('Yes', 'No', 'Unknown')),
+
+    experience_req      VARCHAR(100)    NOT NULL DEFAULT '',
+    tech_stack          TEXT            NOT NULL DEFAULT '',
+    description_raw     TEXT            NOT NULL DEFAULT '',
+
+    recruiter_name      VARCHAR(200)    NOT NULL DEFAULT '',
+    recruiter_role      VARCHAR(200)    NOT NULL DEFAULT '',
+    linkedin_profile    TEXT            NOT NULL DEFAULT '',
+    email               VARCHAR(200)    NOT NULL DEFAULT '',
+
+    opportunity_score   SMALLINT
+                            CHECK (
+                                opportunity_score IS NULL
+                                OR (
+                                    opportunity_score >= 0
+                                    AND opportunity_score <= 100
+                                )
+                            ),
+
+    score_breakdown     JSONB,
+    outreach_message    TEXT            NOT NULL DEFAULT '',
+
+    applied             BOOLEAN         NOT NULL DEFAULT FALSE,
+
+    response_status     VARCHAR(20)     NOT NULL DEFAULT ''
+                            CHECK (
+                                response_status IN (
+                                    '',
+                                    'No response',
+                                    'Viewed',
+                                    'Replied',
+                                    'Rejected'
+                                )
+                            ),
+
+    interview_stage     VARCHAR(20)     NOT NULL DEFAULT ''
+                            CHECK (
+                                interview_stage IN (
+                                    '',
+                                    'Phone screen',
+                                    'Technical',
+                                    'Final round',
+                                    'Offer',
+                                    'Rejected'
+                                )
+                            ),
+
+    updated_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: companies_watchlist
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS companies_watchlist (
+    id                  SERIAL          PRIMARY KEY,
+    company             VARCHAR(200)    NOT NULL UNIQUE,
+    ios_product_desc    TEXT            NOT NULL DEFAULT '',
+    company_url         TEXT            NOT NULL DEFAULT '',
+    linkedin_url        TEXT            NOT NULL DEFAULT '',
+    funding_stage       VARCHAR(50)     NOT NULL DEFAULT '',
+    notes               TEXT            NOT NULL DEFAULT '',
+    added_at            TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: scrape_runs
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS scrape_runs (
+    id                  SERIAL          PRIMARY KEY,
+    started_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    finished_at         TIMESTAMPTZ,
+    jobs_found          INTEGER         NOT NULL DEFAULT 0,
+    jobs_new            INTEGER         NOT NULL DEFAULT 0,
+    jobs_scored         INTEGER         NOT NULL DEFAULT 0,
+    errors              TEXT            NOT NULL DEFAULT '',
+
+    triggered_by        VARCHAR(20)     NOT NULL DEFAULT 'manual'
+                            CHECK (
+                                triggered_by IN (
+                                    'manual',
+                                    'n8n',
+                                    'cron'
+                                )
+                            )
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: users
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS users (
+    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    email           TEXT        UNIQUE NOT NULL,
+    hashed_password TEXT        NOT NULL,
+    plan            TEXT        NOT NULL DEFAULT 'free'
+                                    CHECK (
+                                        plan IN (
+                                            'free',
+                                            'pro',
+                                            'enterprise'
+                                        )
+                                    ),
+
+    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: device_tokens
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS device_tokens (
+    id          SERIAL      PRIMARY KEY,
+    token       TEXT        UNIQUE NOT NULL,
+    platform    TEXT        NOT NULL DEFAULT 'ios',
+
+    user_id     UUID REFERENCES users(id) ON DELETE CASCADE,
+
+    created_at  TIMESTAMPTZ DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: applications
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS applications (
+    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    job_id      INTEGER     NOT NULL
+                                REFERENCES opportunities(id)
+                                ON DELETE CASCADE,
+
+    stage       TEXT        NOT NULL DEFAULT 'applied',
+    applied_at  TIMESTAMPTZ DEFAULT NOW(),
+    notes       TEXT,
+    updated_at  TIMESTAMPTZ DEFAULT NOW(),
+    UNIQUE (job_id)
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TABLE: api_keys
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE TABLE IF NOT EXISTS api_keys (
+    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    user_id     UUID NOT NULL
+                    REFERENCES users(id)
+                    ON DELETE CASCADE,
+
+    key_hash    TEXT        UNIQUE NOT NULL,
+    name        TEXT        NOT NULL DEFAULT 'default',
+    last_used   TIMESTAMPTZ,
+    revoked     BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- INDEXES
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE INDEX IF NOT EXISTS idx_opp_score
+    ON opportunities (opportunity_score DESC NULLS LAST);
+
+CREATE INDEX IF NOT EXISTS idx_opp_applied
+    ON opportunities (applied);
+
+CREATE INDEX IF NOT EXISTS idx_opp_date
+    ON opportunities (date_found DESC);
+
+CREATE INDEX IF NOT EXISTS idx_opp_source
+    ON opportunities (job_source);
+
+CREATE INDEX IF NOT EXISTS idx_opp_hash
+    ON opportunities (job_hash);
+
+CREATE INDEX IF NOT EXISTS idx_opp_unscored
+    ON opportunities (id)
+    WHERE opportunity_score IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_applications_stage
+    ON applications (stage);
+
+CREATE INDEX IF NOT EXISTS idx_device_tokens_token
+    ON device_tokens (token);
+
+CREATE INDEX IF NOT EXISTS idx_device_tokens_user_id
+    ON device_tokens (user_id)
+    WHERE user_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_users_plan
+    ON users (plan);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_id
+    ON api_keys (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash
+    ON api_keys (key_hash);
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TRIGGER FUNCTIONS
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TRIGGERS
+-- ═══════════════════════════════════════════════════════════════════════
+
+DROP TRIGGER IF EXISTS trg_jobs_updated_at ON opportunities;
+
+CREATE TRIGGER trg_jobs_updated_at
+    BEFORE UPDATE ON opportunities
+    FOR EACH ROW
+    EXECUTE FUNCTION set_updated_at();
+
+
+DROP TRIGGER IF EXISTS trg_users_updated_at ON users;
+
+CREATE TRIGGER trg_users_updated_at
+    BEFORE UPDATE ON users
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+
+DROP TRIGGER IF EXISTS update_applications_updated_at ON applications;
+
+CREATE TRIGGER update_applications_updated_at
+    BEFORE UPDATE ON applications
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+
+DROP TRIGGER IF EXISTS update_device_tokens_updated_at ON device_tokens;
+
+CREATE TRIGGER update_device_tokens_updated_at
+    BEFORE UPDATE ON device_tokens
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- TRIGGER: sync applications.stage → jobs
+-- ═══════════════════════════════════════════════════════════════════════
+
+CREATE OR REPLACE FUNCTION sync_application_to_opportunity()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_response_status  TEXT;
+    v_interview_stage  TEXT;
+BEGIN
+
+    CASE NEW.stage
+
+        WHEN 'replied' THEN
+            v_response_status := 'Replied';
+            v_interview_stage := '';
+
+        WHEN 'interview' THEN
+            v_response_status := 'Replied';
+            v_interview_stage := 'Technical';
+
+        WHEN 'offer' THEN
+            v_response_status := 'Replied';
+            v_interview_stage := 'Offer';
+
+        WHEN 'rejected' THEN
+            v_response_status := 'Rejected';
+            v_interview_stage := 'Rejected';
+
+        ELSE
+            v_response_status := 'No response';
+            v_interview_stage := '';
+
+    END CASE;
+
+    UPDATE opportunities
+    SET
+        applied = TRUE,
+        response_status = v_response_status,
+        interview_stage = v_interview_stage
+    WHERE id = NEW.job_id;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+
+DROP TRIGGER IF EXISTS trg_sync_application_to_opportunity
+ON applications;
+
+
+CREATE TRIGGER trg_sync_application_to_opportunity
+    AFTER INSERT OR UPDATE OF stage
+    ON applications
+    FOR EACH ROW
+    EXECUTE FUNCTION sync_application_to_opportunity();
+
+
+-- ═══════════════════════════════════════════════════════════════════════
+-- VERIFICATION
+-- ═══════════════════════════════════════════════════════════════════════
+
+DO $$
+BEGIN
+    RAISE NOTICE 'DevSignal schema applied successfully.';
+END $$;
+INSERT INTO opportunities (id, job_hash, job_source)
+VALUES (42, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'legacy');
+
+SELECT setval('opportunities_id_seq', 42, true);
+
+INSERT INTO applications (id, job_id, stage, notes)
+VALUES ('11111111-1111-1111-1111-111111111111', 42, 'applied', 'legacy note');

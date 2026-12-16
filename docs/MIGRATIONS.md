@@ -1,18 +1,34 @@
 # Database setup and upgrades
 
-[storage/schema.sql](../storage/schema.sql) is the fresh PostgreSQL baseline. Compose mounts it into the initialization directory. PostgreSQL runs it once on an empty data volume. Allow creation of `pgcrypto`. With a separately provisioned **empty** database and an exported connection URL, run:
+PostgreSQL 16 is the supported major. `pgcrypto` must be allowed. Migration commands refuse any database whose name is not `devsignal_test` or `devsignal_mig_*`, so the Compose database `devsignal` is not an Alembic target. Copy data into a rehearsal database before upgrading it. Hosted cutover stays blocked: the legacy path below is a synthetic fixture, not a production clone.
+
+`storage/schema.sql` is the fresh-install head (file SHA-256 `84b679344026e816a7f4f04112ac3f63a32f3403851f632696a92928da3354cb`). Compose mounts it into the initialization directory, and PostgreSQL runs it once on an empty data volume. A database built from that file is already at head. Do not run `alembic upgrade head` against it.
 
 ```sh
 psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -f storage/schema.sql
 psql -X "$DATABASE_URL" -c '\dt'
 ```
 
-Expect jobs, companies_watchlist, scrape_runs, users, device_tokens, applications and api_keys. The current baseline uses `jobs`. Older references to an `opportunities` view are historical.
+`python storage/migrations.py` applies the same file. Expect `jobs`, `companies_watchlist`, `scrape_runs`, `users`, `device_tokens`, `applications`, `api_keys`, and the view `application_ownership_quarantine`.
+
+## Supported upgrades
+
+Alembic is pinned (`alembic==1.20.1`, `Mako==1.3.12`). Revisions are raw SQL. There is one head, `d2b3_source_identity`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
+
+| Start | What to run |
+|---|---|
+| Empty public schema | `python -m alembic upgrade head` |
+| Day 1 snapshot [`tests/fixtures/schema_day1.sql`](../tests/fixtures/schema_day1.sql) (file SHA-256 `7102e25dcbed5de4a0baa10543ccca1d7bbb15eeec24dfb4b4fdae0f8a97a8a4`, catalog `f21a054fa784e91d3e48454b8452778512b335cba2e414d90b6161363042620b`) | `python -m storage.adopt`, which stamps `d2b1_day1_baseline` only, then `python -m alembic upgrade head` |
+| Synthetic legacy fixture [`tests/fixtures/legacy_opportunities.sql`](../tests/fixtures/legacy_opportunities.sql) (catalog `f4cff2e8a72f8ef777f74ac4838465dd454062e4d965811a357125a530a03693`) | `python -m storage.adopt`, then `python -m alembic upgrade head` |
+
+`adopt` stamps nothing and changes nothing when the catalog digest is not one of those two. An empty database is not stamped; use `upgrade head`. Catalog digests are in [`storage/schema_fingerprints.json`](../storage/schema_fingerprints.json). They ignore `alembic_version`, owners, OIDs, and tablespaces.
+
+The legacy fixture keeps job id 42 and application `11111111-1111-1111-1111-111111111111`. It does not describe a live Supabase database. Do not infer owners for `applications.user_id IS NULL`. Those rows stay in `application_ownership_quarantine` until `storage.ownership.apply_owner_map` is given an explicit id map. Personal rows still mirror `jobs.applied`. Rows with a `user_id` do not.
+
+`jobs.listing_status` is `active` or `expired`. Expiry does not delete jobs, so application history stays. Scrapers still insert with `ON CONFLICT (job_hash) DO NOTHING` until a later source-replay change. `upsert_source_batch` and `expire_absent` are the tested identity and expiry helpers.
 
 ## Existing data
 
-Back up and [test a restore](SELF_HOSTING.md#operate-and-recover) first. Inventory tables, indexes, constraints and triggers. Compare a schema-only dump against a fresh database. Replaying CREATE IF NOT EXISTS skips existing objects and cannot reconcile arbitrary older installations.
+Back up and [test a restore](SELF_HOSTING.md#operate-and-recover) first. `pg_dump -Fc` and `pg_restore --exit-on-error --no-owner --no-privileges` into a second empty database is the rollback. Downgrade of the baseline revision refuses while application tables have rows. The v2/v3 scripts are historical and are not an upgrade path.
 
-The checked-in Alembic revision expects an older `opportunities` table. Avoid stamping or upgrading a fresh database with it. The v2/v3 scripts are historical. The manual migrations helper executes the baseline. There is no verified universal upgrade path.
-
-For schema PRs supply a reviewed, versioned upgrade from an identified starting state, keep fresh SQL in sync and document backup, rollback and data-loss risks. Compare both resulting schemas on disposable instances and exercise application writes. Before adopting Alembic as the bootstrap path, establish a reproducible baseline and verify upgrades from supported snapshots. Track outstanding work in the [roadmap](../ROADMAP.md).
+For schema PRs, add a revision on top of `d2b3_source_identity`, keep `storage/schema.sql` matched to `upgrade head` from empty, and compare both catalogs on disposable PostgreSQL 16. Track outstanding work in the [roadmap](../ROADMAP.md).

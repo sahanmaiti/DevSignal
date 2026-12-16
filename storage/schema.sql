@@ -1,8 +1,11 @@
 -- storage/schema.sql
 --
 -- PURPOSE:
---   Defines the complete DevSignal database structure for fresh installs.
+--   Fresh-install schema at the Day 2 Alembic head.
 --   Safe to re-run — every statement uses IF NOT EXISTS / OR REPLACE.
+--   Databases created from tests/fixtures/schema_day1.sql, or from the
+--   synthetic legacy fixture, upgrade through Alembic. See docs/MIGRATIONS.md.
+--   Do not run `alembic upgrade head` against a database this file already built.
 --
 -- TABLE NAMING (ARCH-5):
 -- Main schema for DevSignal.
@@ -87,6 +90,13 @@ CREATE TABLE IF NOT EXISTS jobs (
                                     'Rejected'
                                 )
                             ),
+
+    source_job_id       TEXT,
+    source_url          TEXT,
+    last_seen_at        TIMESTAMPTZ,
+    listing_status      TEXT            NOT NULL DEFAULT 'active'
+                            CHECK (listing_status IN ('active', 'expired')),
+    expired_at          TIMESTAMPTZ,
 
     updated_at          TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
@@ -245,6 +255,13 @@ CREATE INDEX IF NOT EXISTS idx_jobs_unscored
     ON jobs (id)
     WHERE opportunity_score IS NULL;
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_source_job_id
+    ON jobs (job_source, source_job_id)
+    WHERE source_job_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_jobs_source_url
+    ON jobs (job_source, source_url);
+
 CREATE INDEX IF NOT EXISTS idx_applications_stage
     ON applications (stage);
 
@@ -337,6 +354,9 @@ DECLARE
     v_response_status  TEXT;
     v_interview_stage  TEXT;
 BEGIN
+    IF NEW.user_id IS NOT NULL THEN
+        RETURN NEW;
+    END IF;
 
     CASE NEW.stage
 
@@ -383,6 +403,12 @@ CREATE TRIGGER trg_sync_application_to_jobs
     ON applications
     FOR EACH ROW
     EXECUTE FUNCTION sync_application_to_jobs();
+
+
+CREATE OR REPLACE VIEW application_ownership_quarantine AS
+SELECT id, job_id, stage, notes
+FROM applications
+WHERE user_id IS NULL;
 
 
 -- ═══════════════════════════════════════════════════════════════════════
