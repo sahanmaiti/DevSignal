@@ -7,34 +7,38 @@ Send JSON bodies with `Content-Type: application/json`. Use one credential per r
 | Access | Credential |
 | --- | --- |
 | Public | None |
-| User | `Authorization: Bearer <access_token>` or `X-API-Key: ds_…` for an active user |
-| Shared | A user credential or `X-API-Key: <PIPELINE_API_KEY>`. The static key alone has no user identity. |
+| Client | `Authorization: Bearer <access_token>` or `X-API-Key: ds_…` for an active user |
+| Operator | `X-API-Key: <PIPELINE_API_KEY>`. This key has no user id |
+| Catalog | A client credential or the operator key |
 
 ## Routes
 
 | Method and path | Access | Request and response |
 | --- | --- | --- |
-| GET `/health` | Public | Service, version, timestamp and status |
+| GET `/health` | Public | Liveness only. Service, version, timestamp and status. Does not check PostgreSQL |
+| GET `/ready` | Public | `{"status":"ready"}` or 503 `{"status":"unavailable"}`. No connection details |
 | GET `/n8n-ping` | Public | Reachability and service name |
-| POST `/auth/register` | Public | Email and password. Returns user and Bearer token (201) |
-| POST `/auth/login` | Public | Same fields. Returns user and Bearer token |
-| POST `/devices` | Public | `device_token` and optional `platform` (ios by default). Stores a token |
-| GET `/auth/me` | User | ID, email and plan |
-| POST `/auth/api-keys` | User | Send `{"name":"local"}`. Save the returned `api_key` once (201) |
-| GET `/auth/api-keys` | User | Active key metadata, including IDs |
-| DELETE `/auth/api-keys/{key_id}` | User | Revoke an owned key by UUID |
-| GET `/jobs` | Shared | Filtered page of scored listings |
-| GET `/jobs/{job_id}` | Shared | One listing by integer ID |
-| GET `/jobs/outreach` | Shared | `ids=1,2`, up to 50 integers. Object keyed by ID. Missing or empty results can be omitted |
-| GET `/jobs/{job_id}/outreach` | Shared | Draft and recruiter fields |
-| POST `/jobs/{job_id}/apply` | Shared | Send `{"stage":"applied"}`. Intended to upsert and return an application ID. See the [fresh-schema failure](../ROADMAP.md) |
-| GET `/applications` | Shared | Application list with job details |
-| PATCH `/applications/{application_id}` | Shared | UUID path. Supply `stage`, `notes` or both |
-| GET `/stats` | Shared | Aggregate statistics, cached when Redis is available |
-| POST `/run-pipeline` | Shared | No body. Starts external work. Check the response status field |
-| GET `/pipeline/status/{job_id}` | Shared | ARQ state and available result. Use the queue ID returned by the trigger |
+| POST `/auth/register` | Closed | 404. Does not create an account |
+| POST `/auth/login` | Public | Email and password for a provisioned account. Returns user and Bearer token |
+| POST `/devices` | Closed | 404. Does not store a token |
+| GET `/auth/me` | Client | ID, email and plan. The operator key is 401 |
+| POST `/auth/api-keys` | Client | Send `{"name":"local"}`. Save the returned `api_key` once (201) |
+| GET `/auth/api-keys` | Client | Active key metadata, including IDs |
+| DELETE `/auth/api-keys/{key_id}` | Client | Revoke an owned key by UUID |
+| GET `/jobs` | Catalog | Filtered page of scored listings |
+| GET `/jobs/{job_id}` | Catalog | One listing by integer ID |
+| GET `/jobs/outreach` | Catalog | `ids=1,2`, 1 to 50 integers. One query. Object keyed by ID. Missing or empty results are omitted |
+| GET `/jobs/{job_id}/outreach` | Catalog | Draft and recruiter fields |
+| POST `/jobs/{job_id}/apply` | Client | Send `{"stage":"applied"}`. Upserts that client's row and returns its application ID. The operator key is 403 |
+| GET `/applications` | Client | That client's applications. Rows with no owner are omitted |
+| PATCH `/applications/{application_id}` | Client | UUID path. Supply `stage`, `notes` or both. Another client's id is 404 |
+| GET `/stats` | Client | Shared catalog aggregates plus that client's funnel. Cached per user when Redis is available |
+| POST `/run-pipeline` | Operator | No body. A client credential is 403. Check the response status field |
+| GET `/pipeline/status/{job_id}` | Operator | ARQ state and available result. A client credential is 403 |
 
-Application stages are `applied`, `waiting`, `replied`, `interview`, `offer` and `rejected`. Treat outreach, application notes and pipeline output as sensitive. Accounts share the installation's records.
+Create the first client with `python -m api.provision --email person@example.com --password '...'`. The command prints the `ds_` key once. There is no public signup.
+
+Application stages are `applied`, `waiting`, `replied`, `interview`, `offer` and `rejected`. Notes are limited to 4000 characters. Treat outreach, application notes and pipeline output as sensitive. Each client sees the shared catalog and only its own tracker. NULL-owner applications stay hidden. The operator key must not be placed in the phone.
 
 ## Read a page
 
@@ -57,10 +61,10 @@ Example empty response:
 {"jobs": [], "total": 0, "page": 1, "per_page": 10, "has_more": false}
 ```
 
-Increment `page` while `has_more` is true. Defaults are page 1, 25 per page (maximum 50), `min_score=0` (0–100) and `days_fresh=30` (1–365). Optional filters include `source`, `remote`, `visa` and `applied`. Currently `applied=false` excludes applied rows and true allows both. The visa parameter is boolean while storage uses text. Verify this filter against your schema before relying on it.
+Increment `page` while `has_more` is true. Equal `date_found` and score values stay in `id` descending order across repeat reads. Defaults are page 1, 25 per page (maximum 50), `min_score=0` (0–100) and `days_fresh=30` (1–365). Optional filters include `source`, `remote`, `visa` and `applied`. `applied=true` returns listings the caller has tracked. `applied=false` excludes those. The operator key has no tracker, so `applied=true` is an empty page and `applied=false` leaves the catalog unfiltered. `remote=true` matches `Yes` and `remote=false` matches `No`. `visa` uses the same Yes/No mapping. `Hybrid` and `Unknown` match neither boolean. Score `0` and boolean `false` are returned as themselves. Timestamps are UTC `YYYY-MM-DDTHH:MM:SSZ`.
 
 ## Handle errors and background work
 
-- Inspect the HTTP status and JSON `detail` where present. Expect 400 for invalid stages or batches, 401 for missing or rejected credentials, 403 for inactive accounts on identity routes, 404 for missing resources, 409 for duplicate registration and 422 for request validation. Rate-limited routes may return 429. Back off before retrying.
-- `queued` and `already_running` refer to a shared queue ID reused across runs. Poll with a bounded timeout. Inspect the worker result for success or failure. A missing result can mean expiration. A tracking error can appear as `unknown` in a successful HTTP response.
-- If enqueueing fails, `started` indicates a direct subprocess. Check server logs privately. Status polling needs Redis and may return 503. Avoid blindly retrying a trigger because fallback runs can overlap. Redact server errors before sharing them.
+- Inspect the HTTP status and JSON `detail` where present. Expect 401 for missing or rejected credentials, 403 for a client calling the pipeline, the operator key calling the tracker, or an inactive account, 404 for a missing resource and for registration or device enrollment, and 422 for invalid stages, ids, notes, or query bounds. Database faults return 503 `Database unavailable.` or 500 `Request failed.` without query text. `/ready` uses 503 `{"status":"unavailable"}`. Rate-limited routes may return 429. Back off before retrying.
+- `queued` and `already_running` refer to a shared queue ID reused across runs. Poll with a bounded timeout. Inspect the worker result for success or failure. A missing result can mean expiration. A tracking error can appear as `unknown` with `Status unavailable.` rather than a raw exception.
+- If enqueueing fails, an operator request can still return `started` for a direct subprocess until that fallback is removed. A client cannot reach it. Check server logs privately. Status polling needs Redis and may return 503. Avoid blindly retrying a trigger because fallback runs can overlap.

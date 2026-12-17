@@ -1,19 +1,26 @@
 """Exercise HTTP authentication and database queries without starting a live worker."""
 
+import json
+import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 
+import psycopg2
 import pytest
 import jwt
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from api.auth import create_access_token, decode_access_token
-from api.main import app
-from config.settings import JWT_ALGORITHM, PIPELINE_API_KEY
-from storage.db_client import db_client
+from api.auth import create_access_token, decode_access_token, provision_client
+from api.main import app, outreach_payload, serialize_job
+from config.settings import JWT_ALGORITHM, PIPELINE_API_KEY, enforce_production_secrets
+from storage.db_client import DBClient, PoolTimeout, db_client
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
@@ -29,11 +36,17 @@ def database(monkeypatch):
 
 def test_public_health_and_protected_routes():
     client = TestClient(app)
-    assert client.get("/health").json()["status"] == "ok"
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert client.get("/ready").status_code == 200
     assert client.get("/jobs").status_code == 401
+    assert client.post("/auth/register", json={"email": "a@example.invalid", "password": "x"}).status_code == 404
+    assert client.post("/devices", json={"device_token": "token"}).status_code == 404
     headers = {"X-API-Key": PIPELINE_API_KEY}
     assert client.get("/auth/me", headers=headers).status_code == 401
     assert client.get("/jobs?per_page=51", headers=headers).status_code == 422
+    assert client.post("/devices", headers=headers, json={"device_token": "token"}).status_code == 404
 
 
 def test_access_token_rejects_unconfigured_algorithm(monkeypatch):
@@ -54,10 +67,28 @@ def test_access_token_rejects_unconfigured_algorithm(monkeypatch):
     assert exc_info.value.status_code == 401
 
 
+def test_production_rejects_fixture_secrets():
+    with pytest.raises(RuntimeError):
+        enforce_production_secrets("production", {"JWT_SECRET": "ci-only"})
+    with pytest.raises(RuntimeError):
+        enforce_production_secrets(
+            "production",
+            {"PIPELINE_API_KEY": "disposable-ci-signing-key-for-tests-only"},
+        )
+    with pytest.raises(RuntimeError):
+        enforce_production_secrets("production", {"JWT_SECRET": "x" * 16})
+    enforce_production_secrets("production", {
+        "PIPELINE_API_KEY": "a" * 32,
+        "JWT_SECRET": "b" * 32,
+    })
+    enforce_production_secrets("development", {"JWT_SECRET": "ci-only"})
+
+
 def test_user_credentials_and_revocation(database):
     client = TestClient(app)
     account = {"email": f"{uuid4()}@example.invalid", "password": "synthetic-password"}
-    assert client.post("/auth/register", json=account).status_code == 201
+    provision_client(account["email"], account["password"])
+    assert client.post("/auth/register", json=account).status_code == 404
     login = client.post("/auth/login", json=account)
     assert login.status_code == 200
     bearer = {"Authorization": "Bearer " + login.json()["access_token"]}
@@ -69,10 +100,15 @@ def test_user_credentials_and_revocation(database):
     assert created.status_code == 201
     key = {"X-API-Key": created.json()["api_key"]}
     assert client.get("/auth/me", headers=key).status_code == 200
-    [metadata] = client.get("/auth/api-keys", headers=bearer).json()
+    metadata = next(
+        item for item in client.get("/auth/api-keys", headers=bearer).json()
+        if item["name"] == "test"
+    )
     assert "api_key" not in metadata
     assert client.delete(f"/auth/api-keys/{metadata['id']}", headers=bearer).status_code == 200
     assert client.get("/auth/me", headers=key).status_code == 401
+    assert client.get("/applications", headers=key).status_code == 401
+    assert client.delete("/auth/api-keys/not-a-uuid", headers=bearer).status_code == 422
 
 
 def test_scored_pagination_and_batch_outreach(database):
@@ -102,25 +138,33 @@ def test_apply_on_fresh_schema(database):
         cursor.execute("INSERT INTO jobs (job_hash) VALUES (%s) RETURNING id", (uuid4().hex,))
         job_id = cursor.fetchone()[0]
 
-    client = TestClient(app, headers={"X-API-Key": PIPELINE_API_KEY})
+    email = f"{uuid4()}@example.invalid"
+    key = provision_client(email, "synthetic-password")
+    client = TestClient(app, headers={"X-API-Key": key})
     path = f"/jobs/{job_id}/apply"
+    denied = client.post(path, headers={"X-API-Key": PIPELINE_API_KEY}, json={"stage": "applied"})
+    assert denied.status_code == 403
     first = client.post(path, json={"stage": "applied"})
     assert first.status_code == 200
     second = client.post(path, json={"stage": "waiting"})
     assert second.status_code == 200
     assert second.json()["stage"] == "waiting"
     assert second.json()["application_id"] == first.json()["application_id"]
+    assert second.json()["updated_at"].endswith("Z")
+    assert "." not in second.json()["updated_at"]
 
     with database.cursor() as cursor:
+        cursor.execute("SELECT id::text FROM users WHERE email = %s", (email,))
+        owner = cursor.fetchone()[0]
         cursor.execute(
-            "SELECT user_id FROM applications WHERE job_id = %s",
+            "SELECT user_id::text FROM applications WHERE job_id = %s",
             (job_id,),
         )
         rows = cursor.fetchall()
         cursor.execute("SELECT applied FROM jobs WHERE id = %s", (job_id,))
         applied = cursor.fetchone()[0]
-    assert rows == [(None,)]
-    assert applied is True
+    assert rows == [(owner,)]
+    assert applied is False
 
     application_id = second.json()["application_id"]
     patched = client.patch(
@@ -138,6 +182,11 @@ def test_apply_on_fresh_schema(database):
         )
         stored_notes = cursor.fetchone()[0]
     assert stored_notes == "synthetic note"
+    assert client.post(path, json={"stage": "nope"}).status_code == 422
+    assert client.patch(
+        f"/applications/{application_id}",
+        json={"notes": "n" * 4001},
+    ).status_code == 422
 
 
 def test_concurrent_personal_apply_keeps_one_row():
@@ -175,3 +224,306 @@ def test_concurrent_personal_apply_keeps_one_row():
             with db_client.get_conn() as connection:
                 with connection.cursor() as cursor:
                     cursor.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+
+
+def _client_key(email: str | None = None) -> str:
+    return provision_client(email or f"{uuid4()}@example.invalid", "synthetic-password")
+
+
+def test_two_clients_cannot_see_each_others_tracker(database, monkeypatch):
+    stored: list[str] = []
+
+    async def cache_miss(key):
+        return None
+
+    async def remember(key, value, ttl=300):
+        stored.append(key)
+
+    monkeypatch.setattr("api.main.cache.get", cache_miss)
+    monkeypatch.setattr("api.main.cache.set", remember)
+
+    source = uuid4().hex
+    email_a = f"{uuid4()}@example.invalid"
+    email_b = f"{uuid4()}@example.invalid"
+    key_a = _client_key(email_a)
+    key_b = _client_key(email_b)
+    with database.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO jobs (job_hash, job_source, opportunity_score)
+               VALUES (%s, %s, 70) RETURNING id""",
+            (uuid4().hex, source),
+        )
+        shared_job = cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO jobs (job_hash, job_source, opportunity_score)
+               VALUES (%s, %s, 70) RETURNING id""",
+            (uuid4().hex, source),
+        )
+        only_a = cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO applications (job_id, stage, notes)
+               VALUES (%s, 'applied', 'quarantined note') RETURNING id""",
+            (shared_job,),
+        )
+        quarantined = str(cursor.fetchone()[0])
+
+    client = TestClient(app)
+    headers_a = {"X-API-Key": key_a}
+    headers_b = {"X-API-Key": key_b}
+    operator = {"X-API-Key": PIPELINE_API_KEY}
+    first = client.post(f"/jobs/{shared_job}/apply", headers=headers_a, json={"stage": "applied"})
+    second = client.post(f"/jobs/{shared_job}/apply", headers=headers_b, json={"stage": "interview"})
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["application_id"] != second.json()["application_id"]
+    owned = client.post(f"/jobs/{only_a}/apply", headers=headers_a, json={"stage": "replied"})
+    assert owned.status_code == 200
+
+    with database.cursor() as cursor:
+        # The quarantined NULL-owner row mirrors jobs.applied. An owned-only
+        # apply must not.
+        cursor.execute("SELECT applied FROM jobs WHERE id = %s", (shared_job,))
+        assert cursor.fetchone()[0] is True
+        cursor.execute("SELECT applied FROM jobs WHERE id = %s", (only_a,))
+        assert cursor.fetchone()[0] is False
+
+    listed = client.get("/applications", headers=headers_a)
+    assert listed.status_code == 200
+    ids = {row["application_id"] for row in listed.json()}
+    assert first.json()["application_id"] in ids
+    assert second.json()["application_id"] not in ids
+    assert quarantined not in ids
+    assert "quarantined note" not in listed.text
+    assert client.get("/applications", headers=headers_b).json()[0]["application_id"] == (
+        second.json()["application_id"]
+    )
+
+    stolen = client.patch(
+        f"/applications/{second.json()['application_id']}",
+        headers=headers_a,
+        json={"notes": "stolen"},
+    )
+    assert stolen.status_code == 404
+    hidden = client.patch(
+        f"/applications/{quarantined}",
+        headers=headers_a,
+        json={"notes": "nope"},
+    )
+    assert hidden.status_code == 404
+    with database.cursor() as cursor:
+        cursor.execute(
+            "SELECT notes FROM applications WHERE id = %s::uuid",
+            (quarantined,),
+        )
+        assert cursor.fetchone()[0] == "quarantined note"
+
+    stats_a = client.get("/stats", headers=headers_a)
+    stats_b = client.get("/stats", headers=headers_b)
+    assert stats_a.status_code == 200
+    assert stats_a.json()["applied_count"] == 2
+    assert stats_a.json()["reply_rate"] > 0
+    assert stats_b.json()["applied_count"] == 1
+    assert stats_b.json()["interview_count"] == 1
+    assert stats_a.json()["interview_count"] == 0
+    assert stored == [f"stats:user:{_user_id(database, email_a)}", f"stats:user:{_user_id(database, email_b)}"]
+
+    assert client.get("/stats", headers=operator).status_code == 403
+    assert client.get("/applications", headers=operator).status_code == 403
+    assert client.post("/run-pipeline", headers=headers_a).status_code == 403
+    assert client.get("/pipeline/status/pipeline_singleton", headers=headers_a).status_code == 403
+
+    applied = client.get("/jobs", headers=headers_a, params={"source": source, "applied": True})
+    assert {job["id"] for job in applied.json()["jobs"]} == {shared_job, only_a}
+    others = client.get("/jobs", headers=headers_b, params={"source": source, "applied": False})
+    assert [job["id"] for job in others.json()["jobs"]] == [only_a]
+    operator_applied = client.get(
+        "/jobs", headers=operator, params={"source": source, "applied": True}
+    )
+    assert operator_applied.json()["jobs"] == []
+    assert operator_applied.json()["total"] == 0
+
+
+def _user_id(connection, email: str) -> str:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT id::text FROM users WHERE email = %s", (email,))
+        return cursor.fetchone()[0]
+
+
+def test_operator_pipeline_is_rejected_for_clients(database, monkeypatch):
+    async def redis_down():
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr("api.main.get_arq_pool", redis_down)
+    original = Path.exists
+
+    def exists(self):
+        if self.name == "run_pipeline.sh":
+            return False
+        return original(self)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with TestClient(app) as client:
+        denied = client.post("/run-pipeline", headers={"X-API-Key": _client_key()})
+        assert denied.status_code == 403
+        operator = client.post("/run-pipeline", headers={"X-API-Key": PIPELINE_API_KEY})
+        assert operator.status_code == 404
+        assert operator.json()["detail"] == "Pipeline script not found"
+        status = client.get(
+            "/pipeline/status/pipeline_singleton",
+            headers={"X-API-Key": PIPELINE_API_KEY},
+        )
+        assert status.status_code == 503
+
+
+def test_catalog_contract(database, monkeypatch):
+    source = uuid4().hex
+    found = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    with database.cursor() as cursor:
+        ids = []
+        for remote, visa, score, message in (
+            ("No", "No", 0, None),
+            ("Hybrid", "Unknown", 40, ""),
+            ("Yes", "Yes", 40, "Kept draft"),
+        ):
+            cursor.execute(
+                """INSERT INTO jobs (
+                       job_hash, job_source, opportunity_score, remote,
+                       visa_sponsorship, outreach_message, date_found
+                   ) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                (uuid4().hex, source, score, remote, visa, message or "", found),
+            )
+            ids.append(cursor.fetchone()[0])
+        cursor.execute("SELECT COALESCE(MAX(id), 0) + 1000 FROM jobs")
+        missing = cursor.fetchone()[0]
+
+    client = TestClient(app, headers={"X-API-Key": PIPELINE_API_KEY})
+    page = client.get("/jobs", params={"source": source, "per_page": 1, "min_score": 0})
+    assert page.status_code == 200
+    assert page.json()["total"] == 3
+    assert page.json()["jobs"][0]["id"] == max(ids)
+    repeat = client.get("/jobs", params={"source": source, "per_page": 1, "min_score": 0})
+    assert repeat.json()["jobs"][0]["id"] == page.json()["jobs"][0]["id"]
+
+    zero = client.get(f"/jobs/{ids[0]}")
+    assert zero.status_code == 200
+    body = zero.json()
+    assert body["score"] == 0
+    assert body["is_remote"] is False
+    assert body["visa_sponsorship"] is False
+    assert body["posted_at"] == "2026-12-01T12:00:00Z"
+    hybrid = client.get(f"/jobs/{ids[1]}").json()
+    assert hybrid["is_remote"] is None
+    assert hybrid["visa_sponsorship"] is None
+    assert client.get("/jobs/not-an-id").status_code == 422
+    assert client.get(f"/jobs/{missing}").status_code == 404
+
+    async def fail_fanout(*args, **kwargs):
+        raise AssertionError("outreach batch must not fetch one job at a time")
+
+    monkeypatch.setattr("api.main.async_db.get_job_by_id", fail_fanout)
+    batch = client.get("/jobs/outreach", params={"ids": f"{ids[2]},{ids[1]},{missing}"})
+    assert batch.status_code == 200
+    assert list(batch.json()) == [str(ids[2])]
+    assert batch.json()[str(ids[2])]["message"] == "Kept draft"
+    assert client.get("/jobs/outreach", params={"ids": "nope"}).status_code == 422
+
+
+def test_job_golden_fixture():
+    payload = json.loads((FIXTURES / "api_job.json").read_text())
+    row = {
+        "id": 1,
+        "role": "iOS Engineer",
+        "company": "Example",
+        "job_source": "fixture",
+        "apply_link": "https://example.invalid/jobs/1",
+        "score": 0,
+        "opportunity_score": 80,
+        "is_remote": False,
+        "remote": "Yes",
+        "visa_sponsorship": "No",
+        "date_found": datetime(2026, 12, 17, 12, 0, 0, 123456, tzinfo=timezone.utc),
+    }
+    assert serialize_job(row) == payload["job"]
+    assert payload["fractional_timestamp_for_future_swift_decoder"] == (
+        "2026-12-17T12:00:00.123456Z"
+    )
+    assert outreach_payload({
+        "id": 4,
+        "outreach_message": None,
+        "recruiter_name": None,
+        "email": None,
+        "linkedin_url": None,
+    }) is None
+
+
+def test_route_table_matches_fixture():
+    expected = json.loads((FIXTURES / "api_paths.json").read_text())
+    found = []
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None) or set()
+        if path is None:
+            continue
+        for method in sorted(methods - {"HEAD"}):
+            found.append(f"{method} {path}")
+    assert sorted(found) == expected
+
+
+def test_unavailable_database_hides_details(monkeypatch):
+    def explode():
+        raise psycopg2.OperationalError(
+            "postgresql://radar:radar_pass@db.internal/devsignal"
+        )
+
+    monkeypatch.setattr(db_client, "_connect", explode)
+    client = TestClient(app, headers={"X-API-Key": PIPELINE_API_KEY})
+    assert client.get("/health").status_code == 200
+    ready = client.get("/ready")
+    assert ready.status_code == 503
+    assert ready.json() == {"status": "unavailable"}
+    jobs = client.get("/jobs")
+    assert jobs.status_code == 503
+    assert jobs.json()["detail"] == "Database unavailable."
+    leaked = ready.text + jobs.text
+    assert "radar_pass" not in leaked
+    assert "db.internal" not in leaked
+
+
+def test_pool_checkout_times_out_and_recovers():
+    from config.settings import DATABASE_URL
+
+    client = DBClient(
+        dsn=DATABASE_URL,
+        min_connections=1,
+        max_connections=2,
+        pool_timeout=0.4,
+        connect=True,
+    )
+    try:
+        with ExitStack() as stack:
+            stack.enter_context(client.get_conn())
+            stack.enter_context(client.get_conn())
+            started = time.monotonic()
+            with pytest.raises(PoolTimeout):
+                with client.get_conn():
+                    pass
+            assert time.monotonic() - started < 2
+        with client.get_conn() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                assert cursor.fetchone()[0] == 1
+    finally:
+        client.close()
+
+
+def test_connect_timeout_is_bounded():
+    started = time.monotonic()
+    with pytest.raises(psycopg2.OperationalError):
+        DBClient(
+            dsn="postgresql://radar:radar_pass@192.0.2.1:5432/devsignal",
+            min_connections=1,
+            max_connections=1,
+            connect_timeout=1,
+            connect=True,
+        )
+    assert time.monotonic() - started < 5

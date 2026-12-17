@@ -1,13 +1,18 @@
 import asyncio
+import logging
 import sys
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
+from uuid import UUID
 
+import psycopg2
+from psycopg2 import errors as pg_errors
 from fastapi import FastAPI, HTTPException, Query, Request, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 # ── SEC-4: slowapi ────────────────────────────────────────────────────────────
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -20,18 +25,22 @@ from api.middleware import APIKeyMiddleware
 from api.auth import (
     verify_password,
     create_access_token,
-    create_user,
     get_user_by_email,
     create_api_key_for_user,
     list_api_keys_for_user,
     revoke_api_key,
+    require_client,
+    require_operator,
     require_user,
 )
 from api.worker import get_arq_pool
 from storage.async_db import async_db
-from config.settings import APP_ENV, ALLOWED_ORIGINS, PUBLIC_PATHS
+from storage.db_client import PoolTimeout, db_client
+from config.settings import APP_ENV, ALLOWED_ORIGINS
 
 from storage.cache import cache
+
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -52,14 +61,29 @@ _arq_pool = None
 async def lifespan(app: FastAPI):
     global _arq_pool
     try:
+        await asyncio.to_thread(db_client.ping)
+        print("[API] Database pool ready")
+    except Exception:
+        print("[API] WARNING: database is not ready. /ready will report unavailable.")
+    try:
         _arq_pool = await get_arq_pool()
         print("[API] ARQ Redis pool ready")
-    except Exception as exc:
-        print(f"[API] WARNING: could not connect to Redis: {exc}")
+    except Exception:
+        _arq_pool = None
+        print("[API] WARNING: could not connect to Redis.")
         print("[API] /run-pipeline will use legacy subprocess fallback.")
-    yield
-    if _arq_pool:
-        await _arq_pool.close()
+    try:
+        yield
+    finally:
+        # TestClient shutdown must not close the connection a fixture is holding.
+        if "pytest" not in sys.modules:
+            try:
+                await asyncio.to_thread(db_client.close)
+            except Exception:
+                print("[API] WARNING: database pool close failed.")
+        if _arq_pool:
+            await _arq_pool.close()
+            _arq_pool = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -100,6 +124,9 @@ app.add_middleware(APIKeyMiddleware)
 # MODELS
 # ─────────────────────────────────────────────────────────────────────────────
 
+Stage = Literal["applied", "waiting", "replied", "interview", "offer", "rejected"]
+
+
 class RegisterRequest(BaseModel):
     email: str
     password: str
@@ -112,11 +139,11 @@ class CreateAPIKeyRequest(BaseModel):
     name: str = "default"
 
 class ApplyRequest(BaseModel):
-    stage: str
+    stage: Stage
 
 class UpdateApplicationRequest(BaseModel):
-    stage: Optional[str] = None
-    notes: Optional[str] = None
+    stage: Optional[Stage] = None
+    notes: Optional[str] = Field(default=None, max_length=4000)
 
 class DeviceRegistrationRequest(BaseModel):
     device_token: str
@@ -127,7 +154,76 @@ class DeviceRegistrationRequest(BaseModel):
 # HELPERS
 # ─────────────────────────────────────────────────────────────────────────────
 
-VALID_STAGES = {"applied", "waiting", "replied", "interview", "offer", "rejected"}
+def database_http_error(exc: Exception) -> HTTPException:
+    """Stable client text. The exception stays in the server log."""
+    logger.exception("Database request failed")
+    if isinstance(exc, (PoolTimeout, psycopg2.OperationalError, pg_errors.QueryCanceled)):
+        return HTTPException(status_code=503, detail="Database unavailable.")
+    return HTTPException(status_code=500, detail="Request failed.")
+
+
+def wire_timestamp(val):
+    """UTC timestamp without fractional seconds. Swift's default ISO parser accepts this."""
+    if val is None:
+        return None
+    if not isinstance(val, datetime):
+        return val
+    if val.tzinfo is None:
+        val = val.replace(tzinfo=timezone.utc)
+    else:
+        val = val.astimezone(timezone.utc)
+    return val.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def first_present(row: dict, *keys):
+    """First alias that is present, including numeric 0 and boolean False."""
+    for key in keys:
+        if key in row and row[key] is not None:
+            return row[key]
+    return None
+
+
+def first_text(row: dict, *keys, fallback: str | None = None):
+    for key in keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    return fallback
+
+
+def to_bool(val):
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        lowered = val.lower()
+        if lowered in ("yes", "true", "1"):
+            return True
+        if lowered in ("no", "false", "0"):
+            return False
+    return None
+
+
+def text_or_empty(value) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def outreach_payload(job: dict) -> dict | None:
+    message = text_or_empty(job.get("outreach_message"))
+    recruiter = text_or_empty(job.get("recruiter_name"))
+    email = text_or_empty(job.get("email"))
+    linkedin = text_or_empty(job.get("linkedin_profile"))
+    if not any((message, recruiter, email, linkedin)):
+        return None
+    job_id = job.get("id")
+    return {
+        "job_id":          str(job_id),
+        "message":         message or None,
+        "recruiter_name":  recruiter or None,
+        "recruiter_email": email or None,
+        "linkedin_url":    linkedin or None,
+    }
 
 
 def extract_title_from_url(url: str) -> str:
@@ -140,39 +236,29 @@ def extract_title_from_url(url: str) -> str:
 
 
 def serialize_job(row: dict) -> dict:
-    def dt_to_str(val):
-        return val.isoformat() if isinstance(val, datetime) else val
-
-    def to_bool(val):
-        if isinstance(val, bool):
-            return val
-        if isinstance(val, str):
-            return val.lower() in ("yes", "true", "1")
-        return None
-
+    posted = first_present(row, "posted_at", "date_found")
+    discovered = first_present(row, "discovered_at", "date_found")
+    title = first_text(row, "title", "job_title", "role")
+    if title is None:
+        title = extract_title_from_url(row.get("url") or row.get("apply_link") or "")
     return {
         "id":                 row.get("id"),
-        "title": (
-            row.get("title")
-            or row.get("job_title")
-            or row.get("role")
-            or extract_title_from_url(row.get("url") or "")
-        ),
-        "company":             row.get("company") or "Unknown Company",
-        "source":              row.get("source") or row.get("job_source"),
-        "url":                 row.get("url") or row.get("apply_link"),
-        "score":               row.get("score") or row.get("opportunity_score"),
-        "score_breakdown":     row.get("score_breakdown"),
-        "score_explanation":   row.get("score_explanation"),
-        "is_remote":           to_bool(row.get("is_remote") or row.get("remote")),
-        "visa_sponsorship":    to_bool(row.get("visa_sponsorship")),
-        "is_ios_product":      row.get("is_ios_product"),
-        "experience_required": row.get("experience_required") or row.get("experience_req"),
-        "location":            row.get("location"),
-        "salary":              row.get("salary"),
-        "posted_at":           dt_to_str(row.get("posted_at") or row.get("date_found")),
-        "discovered_at":       dt_to_str(row.get("discovered_at") or row.get("date_found")),
-        "application_status":  row.get("application_status"),
+        "title":              title,
+        "company":            first_text(row, "company", fallback="Unknown Company"),
+        "source":             first_present(row, "source", "job_source"),
+        "url":                first_present(row, "url", "apply_link"),
+        "score":              first_present(row, "score", "opportunity_score"),
+        "score_breakdown":    row.get("score_breakdown"),
+        "score_explanation":  row.get("score_explanation"),
+        "is_remote":          to_bool(first_present(row, "is_remote", "remote")),
+        "visa_sponsorship":   to_bool(first_present(row, "visa_sponsorship")),
+        "is_ios_product":     row.get("is_ios_product"),
+        "experience_required": first_present(row, "experience_required", "experience_req"),
+        "location":           row.get("location"),
+        "salary":             row.get("salary"),
+        "posted_at":          wire_timestamp(posted),
+        "discovered_at":      wire_timestamp(discovered),
+        "application_status": row.get("application_status"),
     }
 
 
@@ -186,8 +272,19 @@ async def health_check():
         "status":    "ok",
         "service":   "devsignal-api",
         "version":   "3.0.0",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": wire_timestamp(datetime.now(timezone.utc)),
     }
+
+
+@app.get("/ready", tags=["utility"])
+async def ready():
+    """Bounded database check. Liveness stays on /health."""
+    try:
+        await asyncio.to_thread(db_client.ping)
+    except Exception:
+        logger.exception("Readiness check failed")
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return {"status": "ready"}
 
 
 @app.get("/n8n-ping", tags=["utility"])
@@ -199,19 +296,26 @@ async def n8n_ping():
 # AUTH
 # ─────────────────────────────────────────────────────────────────────────────
 
-@app.post("/auth/register", tags=["auth"], status_code=201)
+@app.post("/auth/register", tags=["auth"], status_code=404)
 @limiter.limit("5/hour")
 async def register(request: Request, body: RegisterRequest):
-    user  = create_user(email=body.email, password=body.password)
-    token = create_access_token(user_id=user["id"], email=user["email"])
-    return {"user": user, "access_token": token, "token_type": "bearer"}
+    # Middleware already closes this path. The handler does not hash or insert.
+    raise HTTPException(status_code=404, detail="Not found.")
 
 
 @app.post("/auth/login", tags=["auth"])
 @limiter.limit("10/minute")
 async def login(request: Request, body: LoginRequest):
-    user = get_user_by_email(body.email)
-    if user is None or not verify_password(body.password, user["hashed_password"]):
+    try:
+        user = await asyncio.to_thread(get_user_by_email, body.email)
+        password_ok = False
+        if user is not None:
+            password_ok = await asyncio.to_thread(
+                verify_password, body.password, user["hashed_password"]
+            )
+    except Exception as exc:
+        raise database_http_error(exc) from exc
+    if user is None or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -241,7 +345,12 @@ async def create_api_key(
     body: CreateAPIKeyRequest,
     user: dict = Depends(require_user),
 ):
-    raw_key = create_api_key_for_user(user_id=user["id"], name=body.name)
+    try:
+        raw_key = await asyncio.to_thread(
+            create_api_key_for_user, user["id"], body.name
+        )
+    except Exception as exc:
+        raise database_http_error(exc) from exc
     return {
         "api_key": raw_key,
         "name":    body.name,
@@ -251,15 +360,21 @@ async def create_api_key(
 
 @app.get("/auth/api-keys", tags=["auth"])
 async def get_api_keys(user: dict = Depends(require_user)):
-    return list_api_keys_for_user(user_id=user["id"])
+    try:
+        return await asyncio.to_thread(list_api_keys_for_user, user["id"])
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 @app.delete("/auth/api-keys/{key_id}", tags=["auth"])
-async def delete_api_key(key_id: str, user: dict = Depends(require_user)):
-    revoked = revoke_api_key(key_id=key_id, user_id=user["id"])
+async def delete_api_key(key_id: UUID, user: dict = Depends(require_user)):
+    try:
+        revoked = await asyncio.to_thread(revoke_api_key, str(key_id), user["id"])
+    except Exception as exc:
+        raise database_http_error(exc) from exc
     if not revoked:
         raise HTTPException(status_code=404, detail="API key not found.")
-    return {"revoked": True, "key_id": key_id}
+    return {"revoked": True, "key_id": str(key_id)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -284,7 +399,9 @@ async def get_jobs(
         if remote  is not None: filters["is_remote"]       = "Yes" if remote else "No"
         if visa    is not None: filters["visa_sponsorship"] = visa
         if source  is not None: filters["source"]           = source
-        if applied is not None: filters["exclude_applied"]  = not applied
+        if applied is not None: filters["applied"]          = applied
+        caller = getattr(request.state, "user", None)
+        filters["owner_id"] = caller["id"] if isinstance(caller, dict) else None
 
         offset = (page - 1) * per_page
         jobs_raw = await async_db.get_jobs_filtered(filters, limit=per_page + 1, offset=offset)
@@ -300,8 +417,8 @@ async def get_jobs(
             "per_page": per_page,
             "has_more": has_more,
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -320,8 +437,7 @@ async def get_outreach_batch(
     request: Request,
     ids: str = Query(
         ...,
-        description="Comma-separated job IDs, e.g. 1,2,3,4,5",
-        example="1,2,3",
+        description="Comma-separated job IDs, for example 1,2,3",
     ),
 ):
     """
@@ -334,55 +450,30 @@ async def get_outreach_batch(
     - Maximum 50 IDs per request (prevents accidental full-table scan)
     - Only returns jobs that exist and have outreach content
     """
-    try:
-        raw_ids = [i.strip() for i in ids.split(",") if i.strip()]
-        if not raw_ids:
-            raise ValueError("Empty id list")
-        if len(raw_ids) > 50:
-            raise HTTPException(
-                status_code=400,
-                detail="Maximum 50 IDs per batch request.",
-            )
-        job_ids = [int(i) for i in raw_ids]
-    except ValueError as e:
+    raw_ids = [i.strip() for i in ids.split(",") if i.strip()]
+    if not raw_ids or len(raw_ids) > 50:
         raise HTTPException(
-            status_code=400,
-            detail=f"Invalid ids parameter: {e}. Expected comma-separated integers.",
+            status_code=422,
+            detail="ids must be 1 to 50 comma-separated integers.",
+        )
+    try:
+        job_ids = [int(i) for i in raw_ids]
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail="ids must be 1 to 50 comma-separated integers.",
         )
 
-    async def fetch_one(job_id: int) -> tuple[int, dict | None]:
-        try:
-            job = await async_db.get_job_by_id(job_id)
-            return job_id, job
-        except Exception:
-            return job_id, None
-
-    job_results = await asyncio.gather(
-        *[fetch_one(jid) for jid in job_ids],
-        return_exceptions=False,
-    )
+    try:
+        jobs = await async_db.get_jobs_by_ids(job_ids)
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
     response: dict[str, dict] = {}
-    for job_id, job in job_results:
-        if job is None:
-            continue
-
-        message   = job.get("outreach_message", "").strip()
-        recruiter = job.get("recruiter_name", "").strip()
-        email     = job.get("email", "").strip()
-        linkedin  = job.get("linkedin_profile", "").strip()
-
-        if not any([message, recruiter, email, linkedin]):
-            continue
-
-        response[str(job_id)] = {
-            "job_id":          str(job_id),
-            "message":         message or None,
-            "recruiter_name":  recruiter or None,
-            "recruiter_email": email or None,
-            "linkedin_url":    linkedin or None,
-        }
-
+    for job in jobs:
+        payload = outreach_payload(job)
+        if payload is not None:
+            response[str(job["id"])] = payload
     return response
 
 
@@ -392,7 +483,7 @@ async def get_outreach_batch(
 
 @app.get("/jobs/{job_id}", tags=["jobs"])
 @limiter.limit("60/minute")
-async def get_job(request: Request, job_id: str):
+async def get_job(request: Request, job_id: int):
     try:
         job = await async_db.get_job_by_id(job_id)
         if job is None:
@@ -400,19 +491,19 @@ async def get_job(request: Request, job_id: str):
         return serialize_job(job)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 @app.get("/jobs/{job_id}/outreach", tags=["jobs"])
 @limiter.limit("60/minute")
-async def get_outreach(request: Request, job_id: str):
+async def get_outreach(request: Request, job_id: int):
     try:
         job = await async_db.get_job_by_id(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         return {
-            "job_id":          job_id,
+            "job_id":          str(job_id),
             "message":         job.get("outreach_message"),
             "recruiter_name":  job.get("recruiter_name"),
             "recruiter_email": job.get("email"),
@@ -420,8 +511,8 @@ async def get_outreach(request: Request, job_id: str):
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -430,69 +521,70 @@ async def get_outreach(request: Request, job_id: str):
 
 @app.post("/jobs/{job_id}/apply", tags=["applications"])
 @limiter.limit("20/minute")
-async def apply_to_job(request: Request, job_id: str, body: ApplyRequest):
-    if body.stage not in VALID_STAGES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid stage '{body.stage}'. Must be one of: {VALID_STAGES}",
-        )
+async def apply_to_job(
+    request: Request,
+    job_id: int,
+    body: ApplyRequest,
+    user: dict = Depends(require_client),
+):
     try:
         job = await async_db.get_job_by_id(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
         application = await async_db.upsert_application(
-            job_id=int(job_id), stage=body.stage
+            job_id=job_id, stage=body.stage, user_id=user["id"]
         )
         return {
             "application_id": str(application.get("id")),
-            "job_id":         job_id,
+            "job_id":         str(job_id),
             "stage":          body.stage,
-            "updated_at":     datetime.now(timezone.utc).isoformat(),
+            "updated_at":     wire_timestamp(datetime.now(timezone.utc)),
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
+
+
+def _serialize_application(app: dict) -> dict:
+    return {
+        "application_id": str(app.get("id")),
+        "job_id":         app.get("job_id"),
+        "company":        app.get("company"),
+        "title":          app.get("title"),
+        "score":          app.get("opportunity_score"),
+        "source":         app.get("job_source"),
+        "stage":          app.get("stage", "applied"),
+        "applied_at":     wire_timestamp(app.get("applied_at")),
+        "notes":          app.get("notes"),
+        "updated_at":     wire_timestamp(app.get("updated_at")),
+    }
 
 
 @app.get("/applications", tags=["applications"])
-async def get_applications():
+async def get_applications(user: dict = Depends(require_client)):
     try:
-        applications = await async_db.get_all_applications()
-        return [
-            {
-                "application_id": str(app.get("id")),
-                "job_id":         app.get("job_id"),
-                "company":        app.get("company"),
-                "title":          app.get("title"),
-                "score":          app.get("opportunity_score"),
-                "source":         app.get("job_source"),
-                "stage":          app.get("stage", "applied"),
-                "applied_at":     app["applied_at"].isoformat() if app.get("applied_at") else None,
-                "notes":          app.get("notes"),
-                "updated_at":     app["updated_at"].isoformat() if app.get("updated_at") else None,
-            }
-            for app in applications
-        ]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+        applications = await async_db.get_applications(user["id"])
+        return [_serialize_application(app) for app in applications]
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 @app.patch("/applications/{application_id}", tags=["applications"])
 @limiter.limit("30/minute")
 async def update_application(
     request: Request,
-    application_id: str,
+    application_id: UUID,
     body: UpdateApplicationRequest,
+    user: dict = Depends(require_client),
 ):
-    if body.stage is not None and body.stage not in VALID_STAGES:
-        raise HTTPException(status_code=400, detail=f"Invalid stage '{body.stage}'")
     try:
         updated = await async_db.update_application(
-            application_id=application_id,
+            application_id=str(application_id),
             stage=body.stage,
             notes=body.notes,
+            user_id=user["id"],
         )
         if updated is None:
             raise HTTPException(
@@ -500,29 +592,31 @@ async def update_application(
                 detail=f"Application {application_id} not found",
             )
         return {
-            "application_id": application_id,
+            "application_id": str(application_id),
             "stage":          updated.get("stage"),
             "notes":          updated.get("notes"),
-            "updated_at":     updated["updated_at"].isoformat()
-                            if updated.get("updated_at") else None,
+            "updated_at":     wire_timestamp(updated.get("updated_at")),
         }
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # STATS
 # ─────────────────────────────────────────────────────────────────────────────
 
-STATS_CACHE_KEY = "stats:global"
-STATS_TTL       = 300   # 5 minutes
+STATS_TTL = 300   # 5 minutes
+
+
+def _stats_cache_key(user_id: str) -> str:
+    return f"stats:user:{user_id}"
 
 
 @app.get("/stats", tags=["analytics"])
 @limiter.limit("30/minute")
-async def get_stats(request: Request):
+async def get_stats(request: Request, user: dict = Depends(require_client)):
     """
     Returns aggregated pipeline statistics.
 
@@ -531,14 +625,14 @@ async def get_stats(request: Request):
     - Cache is invalidated automatically by POST /run-pipeline
     - Falls back to live DB query if Redis is unavailable
     """
-    # ── Cache hit ─────────────────────────────────────────────────────────
-    cached = await cache.get(STATS_CACHE_KEY)
+    cache_key = _stats_cache_key(user["id"])
+    cached = await cache.get(cache_key)
     if cached is not None:
         return cached
 
     # ── Cache miss — query Postgres ───────────────────────────────────────
     try:
-        stats = await async_db.get_dashboard_stats()
+        stats = await async_db.get_dashboard_stats(user["id"])
 
         # FIX: psycopg2 returns ROUND(AVG(...)) as Python Decimal, which
         # FastAPI's JSON encoder serializes as a string "62.3" instead of
@@ -585,19 +679,17 @@ async def get_stats(request: Request):
             "applied_count":      safe_int(stats.get("applied_count", 0)),
             "reply_rate":         round(safe_float(stats.get("reply_rate", 0.0)), 2),
             "interview_count":    safe_int(stats.get("interview_count", 0)),
-            "pipeline_last_run":  stats["pipeline_last_run"].isoformat()
-                                  if stats.get("pipeline_last_run") else None,
+            "pipeline_last_run":  wire_timestamp(stats.get("pipeline_last_run")),
             "score_distribution": score_distribution,
             "top_sources":        top_sources,
         }
 
-        # Store in Redis — fire and forget (don't block on failure)
-        await cache.set(STATS_CACHE_KEY, response, ttl=STATS_TTL)
+        await cache.set(cache_key, response, ttl=STATS_TTL)
 
         return response
 
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {e}")
+    except Exception as exc:
+        raise database_http_error(exc) from exc
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -607,13 +699,8 @@ async def get_stats(request: Request):
 @app.post("/devices", tags=["notifications"])
 @limiter.limit("10/hour")
 async def register_device(request: Request, body: DeviceRegistrationRequest):
-    try:
-        await async_db.upsert_device_token(
-            token=body.device_token, platform=body.platform
-        )
-        return {"registered": True, "platform": body.platform}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Registration error: {e}")
+    # Middleware already closes this path. The handler does not write a token.
+    raise HTTPException(status_code=404, detail="Not found.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -622,11 +709,11 @@ async def register_device(request: Request, body: DeviceRegistrationRequest):
 
 @app.post("/run-pipeline", tags=["pipeline"])
 @limiter.limit("3/minute")   
-async def run_pipeline(request: Request):
+async def run_pipeline(request: Request, _: None = Depends(require_operator)):
     global _arq_pool
 
-    # Invalidate cached stats — a new run will produce fresh numbers
-    await cache.delete(STATS_CACHE_KEY)
+    # A run can change every client's funnel. Drop the per-user stats keys.
+    await cache.delete_pattern("stats:user:*")
 
     if _arq_pool is not None:
         try:
@@ -693,12 +780,13 @@ async def run_pipeline(request: Request):
             "pid":     proc.pid,
             "message": "Pipeline started (legacy mode).",
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to start pipeline: {e}")
+    except Exception:
+        logger.exception("Failed to start pipeline")
+        raise HTTPException(status_code=500, detail="Failed to start pipeline.")
 
 
 @app.get("/pipeline/status/{job_id}", tags=["pipeline"])
-async def pipeline_status(job_id: str):
+async def pipeline_status(job_id: str, _: None = Depends(require_operator)):
     global _arq_pool
     if _arq_pool is None:
         raise HTTPException(
@@ -717,5 +805,6 @@ async def pipeline_status(job_id: str):
 
         result = await job.result(timeout=0)
         return {"job_id": job_id, "status": jstatus.value, "result": result}
-    except Exception as exc:
-        return {"job_id": job_id, "status": "unknown", "error": str(exc)}
+    except Exception:
+        logger.exception("Pipeline status failed")
+        return {"job_id": job_id, "status": "unknown", "error": "Status unavailable."}

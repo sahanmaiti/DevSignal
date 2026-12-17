@@ -2,7 +2,7 @@
 
 DevSignal helps an iOS job seeker collect openings, rank them against Swift and experience preferences, and keep outreach drafts and application notes together. A Python pipeline writes to PostgreSQL. A FastAPI service feeds a native SwiftUI client.
 
-Built by [Sahan Maiti](https://github.com/sahanmaiti). Designed for one trusted workspace. Anyone with access can see shared data and trigger work that consumes provider quota. Keep the API private. Fresh installs have a [known application tracking defect](ROADMAP.md).
+Built by [Sahan Maiti](https://github.com/sahanmaiti). Designed for one trusted workspace. A client credential reads the shared catalog and only its own tracker. The pipeline key is an operator credential and should stay off the phone. Keep the API private.
 
 ## Try the API locally
 

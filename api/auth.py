@@ -1,4 +1,5 @@
 
+import asyncio
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -66,13 +67,14 @@ def decode_access_token(token: str) -> dict:
         if payload.get("sub") is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token: missing subject",
+                detail="Invalid or expired token.",
+                headers={"WWW-Authenticate": "Bearer"},
             )
         return payload
-    except InvalidTokenError as exc:
+    except InvalidTokenError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Token validation failed: {exc}",
+            detail="Invalid or expired token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -210,6 +212,17 @@ def lookup_api_key(raw_key: str) -> Optional[dict]:
             return user
 
 
+def provision_client(email: str, password: str) -> str:
+    """Create one active client and return a new API key. The raw key is shown once."""
+    cleaned = (email or "").lower().strip()
+    if not cleaned or "@" not in cleaned:
+        raise ValueError("A valid email is required.")
+    if not password:
+        raise ValueError("A password is required.")
+    user = create_user(cleaned, password)
+    return create_api_key_for_user(user["id"], name="pilot")
+
+
 def create_api_key_for_user(user_id: str, name: str = "default") -> str:
     """
     Generates a new API key, stores its hash, returns the raw key.
@@ -284,9 +297,52 @@ async def get_current_user(
         return None
     try:
         payload = decode_access_token(credentials.credentials)
-        return get_user_by_id(payload["sub"])
+        return await asyncio.to_thread(get_user_by_id, payload["sub"])
     except HTTPException:
         return None
+
+
+def _active_client(user: dict) -> dict:
+    if not user.get("is_active"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive.",
+        )
+    return user
+
+
+async def require_client(request: Request) -> dict:
+    """Client key or JWT. The operator key is not an account and cannot own rows."""
+    role = getattr(request.state, "role", None)
+    if role == "operator":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Client credential required.",
+        )
+    user = getattr(request.state, "user", None)
+    if not isinstance(user, dict):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return _active_client(user)
+
+
+async def require_operator(request: Request) -> None:
+    """Static pipeline key. A client credential cannot start or inspect a run."""
+    role = getattr(request.state, "role", None)
+    if role == "client":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operator credential required.",
+        )
+    if role != "operator":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 async def require_user(
@@ -310,28 +366,26 @@ async def require_user(
     per-user API key (ds_xxx) would always get 401 on protected endpoints
     because the Authorization header is absent for API-key requests.
     """
+    # An explicit operator key wins over a Bearer token on the same request.
+    if getattr(request.state, "role", None) == "operator":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     # ── Priority 1: middleware already authenticated this request ─────────
     middleware_user = getattr(request.state, "user", None)
     if middleware_user is not None:
-        if not middleware_user.get("is_active"):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is inactive.",
-            )
-        return middleware_user
+        return _active_client(middleware_user)
 
     # ── Priority 2: JWT Bearer token ──────────────────────────────────────
     if credentials is not None:
         try:
             payload = decode_access_token(credentials.credentials)
-            user = get_user_by_id(payload["sub"])
+            user = await asyncio.to_thread(get_user_by_id, payload["sub"])
             if user is not None:
-                if not user.get("is_active"):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Account is inactive.",
-                    )
-                return user
+                return _active_client(user)
         except HTTPException:
             pass
 

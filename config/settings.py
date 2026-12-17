@@ -1,5 +1,4 @@
 import os
-import secrets
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -53,16 +52,66 @@ NEON_DATABASE_URL = os.getenv("NEON_DATABASE_URL", "")
 
 # ─────────────────────────────────────────────────────────────────────────────
 
-_pipeline_api_key = os.getenv("PIPELINE_API_KEY")
-if not _pipeline_api_key:
-    raise RuntimeError(
-        "PIPELINE_API_KEY environment variable is not set.\n"
-        "Add it to your .env file.  Generate a value with:\n"
-        "  python -c \"import secrets; print(secrets.token_hex(32))\""
-    )
-PIPELINE_API_KEY: str = _pipeline_api_key
+def _required_secret(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(
+            f"{name} environment variable is not set.\n"
+            "Add it to your .env file.  Generate a value with:\n"
+            "  python -c \"import secrets; print(secrets.token_hex(32))\""
+        )
+    return value
+
+
+def _int_setting(name: str, default: int, low: int, high: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise RuntimeError(f"{name} must be an integer.") from exc
+    if value < low or value > high:
+        raise RuntimeError(f"{name} must be between {low} and {high}.")
+    return value
+
+
+_REJECTED_PRODUCTION_SECRETS = frozenset({
+    "ci-only",
+    "disposable-ci-signing-key-for-tests-only",
+})
+
+
+def enforce_production_secrets(app_env: str, secrets: dict[str, str]) -> None:
+    """Refuse a production process that would boot with a fixture or short secret."""
+    if app_env != "production":
+        return
+    for name, value in secrets.items():
+        if len(value) < 32 or value in _REJECTED_PRODUCTION_SECRETS:
+            raise RuntimeError(f"{name} is not a valid production secret.")
+
+
+PIPELINE_API_KEY: str = _required_secret("PIPELINE_API_KEY")
 
 APP_ENV = os.getenv("APP_ENV", "development")   # "development" | "production"
+
+JWT_SECRET: str = _required_secret("JWT_SECRET")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_MINUTES = _int_setting("JWT_EXPIRE_MINUTES", 60, 1, 1440)
+enforce_production_secrets(
+    APP_ENV,
+    {"PIPELINE_API_KEY": PIPELINE_API_KEY, "JWT_SECRET": JWT_SECRET},
+)
+
+DB_POOL_MIN = _int_setting("DB_POOL_MIN", 1, 1, 10)
+DB_POOL_MAX = _int_setting("DB_POOL_MAX", 5, 1, 10)
+if DB_POOL_MIN > DB_POOL_MAX:
+    raise RuntimeError("DB_POOL_MIN cannot exceed DB_POOL_MAX.")
+DB_CONNECT_TIMEOUT = _int_setting("DB_CONNECT_TIMEOUT", 5, 1, 30)
+DB_POOL_TIMEOUT = _int_setting("DB_POOL_TIMEOUT", 2, 1, 30)
+DB_STATEMENT_TIMEOUT_MS = _int_setting("DB_STATEMENT_TIMEOUT_MS", 5000, 100, 60000)
+DB_LOCK_TIMEOUT_MS = _int_setting("DB_LOCK_TIMEOUT_MS", 2000, 100, 60000)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SEC-1: CORS allowed origins
@@ -112,33 +161,30 @@ else:
 # authentication by removing them from the public-paths set.
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Registration and device enrollment stay mounted so older clients get a
+# stable 404, but they are not public and they do not accept writes.
+CLOSED_PATHS: frozenset[str] = frozenset({
+    "/auth/register",
+    "/devices",
+})
+
 if APP_ENV == "production":
     PUBLIC_PATHS: frozenset[str] = frozenset({
         "/health",
+        "/ready",
         "/n8n-ping",
-        "/auth/register",
         "/auth/login",
-        "/devices",
     })
 else:
     PUBLIC_PATHS: frozenset[str] = frozenset({
         "/health",
+        "/ready",
         "/n8n-ping",
         "/docs",
         "/openapi.json",
         "/redoc",
-        "/auth/register",
         "/auth/login",
-        "/devices",
     })
-
-# ─────────────────────────────────────────────────────────────────────────────
-# AUTH — ARCH-2
-# ─────────────────────────────────────────────────────────────────────────────
-
-JWT_SECRET         = os.getenv("JWT_SECRET", secrets.token_hex(32))
-JWT_ALGORITHM      = "HS256"
-JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "60"))
 
 # ─────────────────────────────────────────────────────────────────────────────
 # QUEUE — ARCH-4
