@@ -1,0 +1,22 @@
+{
+  "job": {
+    "id": 1,
+    "title": "iOS Engineer",
+    "company": "Example",
+    "source": "fixture",
+    "url": "https://example.invalid/jobs/1",
+    "score": 0,
+    "score_breakdown": null,
+    "score_explanation": null,
+    "is_remote": false,
+    "visa_sponsorship": false,
+    "is_ios_product": null,
+    "experience_required": null,
+    "location": null,
+    "salary": null,
+    "posted_at": "2026-12-17T12:00:00Z",
+    "discovered_at": "2026-12-17T12:00:00Z",
+    "application_status": null
+  },
+  "fractional_timestamp_for_future_swift_decoder": "2026-12-17T12:00:00.123456Z"
+}

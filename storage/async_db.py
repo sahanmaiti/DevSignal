@@ -39,9 +39,19 @@ class AsyncDBClient:
             db_client.get_all_applications
         )
 
-    async def get_dashboard_stats(self) -> dict:
+    async def get_applications(self, user_id: str) -> list:
         return await asyncio.to_thread(
-            db_client.get_dashboard_stats
+            db_client.get_applications, user_id
+        )
+
+    async def get_dashboard_stats(self, user_id: str) -> dict:
+        return await asyncio.to_thread(
+            db_client.get_dashboard_stats, user_id
+        )
+
+    async def get_jobs_by_ids(self, job_ids: list[int]) -> list:
+        return await asyncio.to_thread(
+            db_client.get_jobs_by_ids, job_ids
         )
 
     async def get_unscored_jobs(self) -> list:
@@ -58,16 +68,18 @@ class AsyncDBClient:
 
     # ── Write methods ─────────────────────────────────────────────────────
 
-    async def upsert_application(self, job_id: int, stage: str) -> dict:
+    async def upsert_application(self, job_id: int, stage: str,
+                                 user_id: str | None = None) -> dict:
         return await asyncio.to_thread(
-            db_client.upsert_application, job_id, stage
+            db_client.upsert_application, job_id, stage, user_id
         )
 
     async def update_application(self, application_id: str,
                                 stage: str | None,
-                                notes: str | None) -> dict | None:
+                                notes: str | None,
+                                user_id: str) -> dict | None:
         return await asyncio.to_thread(
-            db_client.update_application, application_id, stage, notes
+            db_client.update_application, application_id, stage, notes, user_id
         )
 
     async def update_application_status(self,

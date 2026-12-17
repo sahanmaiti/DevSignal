@@ -20,7 +20,19 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config.settings import DATABASE_URL
+from config.settings import (
+    DATABASE_URL,
+    DB_CONNECT_TIMEOUT,
+    DB_LOCK_TIMEOUT_MS,
+    DB_POOL_MAX,
+    DB_POOL_MIN,
+    DB_POOL_TIMEOUT,
+    DB_STATEMENT_TIMEOUT_MS,
+)
+
+
+class PoolTimeout(Exception):
+    """Raised when every pooled connection stays busy past the checkout limit."""
 
 
 class DBClient:
@@ -32,18 +44,35 @@ class DBClient:
 
     def __init__(
         self,
-        min_connections: int = 1,
-        max_connections: int = 5,
+        min_connections: int | None = None,
+        max_connections: int | None = None,
         dsn: str | None = None,
         *,
         connect: bool | None = None,
+        connect_timeout: int | None = None,
+        pool_timeout: float | None = None,
+        statement_timeout_ms: int | None = None,
+        lock_timeout_ms: int | None = None,
     ):
         self._connect_lock = threading.Lock()
         self._pool = None
-        self._min_connections = min_connections
-        self._max_connections = max_connections
+        self._checkout: threading.Semaphore | None = None
+        self._min_connections = DB_POOL_MIN if min_connections is None else min_connections
+        self._max_connections = DB_POOL_MAX if max_connections is None else max_connections
+        if self._max_connections > 10:
+            self._max_connections = 10
+        if self._min_connections < 1:
+            self._min_connections = 1
+        if self._min_connections > self._max_connections:
+            self._min_connections = self._max_connections
         self._dsn = dsn or DATABASE_URL
-        # Scripts and the API still fail at startup when PostgreSQL is down.
+        self._connect_timeout = DB_CONNECT_TIMEOUT if connect_timeout is None else connect_timeout
+        self._pool_timeout = float(DB_POOL_TIMEOUT if pool_timeout is None else pool_timeout)
+        self._statement_timeout_ms = (
+            DB_STATEMENT_TIMEOUT_MS if statement_timeout_ms is None else statement_timeout_ms
+        )
+        self._lock_timeout_ms = DB_LOCK_TIMEOUT_MS if lock_timeout_ms is None else lock_timeout_ms
+        # Scripts and the API still fail at first use when PostgreSQL is down.
         # Pytest has already imported this module before collection, including
         # unit tests that never open a connection.
         if connect is None:
@@ -58,24 +87,32 @@ class DBClient:
             if self._pool is not None:
                 return
             print("[DB] Connecting to PostgreSQL...")
+            options = (
+                f"-c statement_timeout={int(self._statement_timeout_ms)}"
+                f" -c lock_timeout={int(self._lock_timeout_ms)}"
+            )
             try:
-                self._pool = pool.ThreadedConnectionPool(
+                new_pool = pool.ThreadedConnectionPool(
                     minconn=self._min_connections,
                     maxconn=self._max_connections,
                     dsn=self._dsn,
+                    connect_timeout=int(self._connect_timeout),
+                    options=options,
                 )
-                print(
-                    f"[DB] Connection pool ready ({self._min_connections}-{self._max_connections} connections)"
-                )
-            except psycopg2.OperationalError as e:
+            except psycopg2.OperationalError:
                 print("\n[DB] FATAL: Could not connect to PostgreSQL.")
-                print(f"[DB] Error: {e}")
+                print("[DB] Error: connection failed")
                 print("\n[DB] Checklist:")
                 print("  1. Is Docker running?  →  open Docker Desktop")
                 print("  2. Are containers up?  →  docker compose ps")
                 print("  3. Is Postgres healthy? →  docker compose logs postgres")
                 print("  4. Is port 5433 free?  →  lsof -i :5433")
                 raise
+            self._checkout = threading.Semaphore(self._max_connections)
+            self._pool = new_pool
+            print(
+                f"[DB] Connection pool ready ({self._min_connections}-{self._max_connections} connections)"
+            )
 
     # ─────────────────────────────────────────────────────────────────────
     # CONNECTION CONTEXT MANAGER
@@ -84,15 +121,29 @@ class DBClient:
     @contextmanager
     def get_conn(self):
         self._connect()
-        conn = self._pool.getconn()
+        checkout = self._checkout
+        if checkout is None or not checkout.acquire(timeout=self._pool_timeout):
+            raise PoolTimeout("Timed out waiting for a database connection.")
+        conn = None
         try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
+            conn = self._pool.getconn()
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                if conn is not None:
+                    conn.rollback()
+                raise
+            finally:
+                if conn is not None:
+                    self._pool.putconn(conn)
         finally:
-            self._pool.putconn(conn)
+            checkout.release()
+
+    def ping(self) -> None:
+        with self.get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
 
     # ─────────────────────────────────────────────────────────────────────
     # DEDUPLICATION METHODS
@@ -410,86 +461,88 @@ class DBClient:
     # iOS API LAYER METHODS  (serve api/main.py endpoints)
     # ─────────────────────────────────────────────────────────────────────
 
+    def _listing_clause(self, filters: dict) -> tuple[str, list]:
+        """Shared predicate for the catalog page and its count.
+
+        `applied` is the caller's own tracker, not the shared jobs.applied flag.
+        An operator has no owner id, so applied=true matches nothing.
+        """
+        conditions = ["opportunity_score IS NOT NULL"]
+        params: list = []
+
+        if filters.get("min_score") is not None:
+            conditions.append("opportunity_score >= %s")
+            params.append(filters["min_score"])
+
+        if filters.get("days_fresh") is not None:
+            conditions.append("date_found >= NOW() - (%s * INTERVAL '1 day')")
+            params.append(filters["days_fresh"])
+
+        if filters.get("is_remote") is not None:
+            conditions.append("remote = %s")
+            params.append(filters["is_remote"])
+
+        if filters.get("visa_sponsorship") is not None:
+            visa = filters["visa_sponsorship"]
+            if isinstance(visa, bool):
+                visa = "Yes" if visa else "No"
+            conditions.append("visa_sponsorship = %s")
+            params.append(visa)
+
+        if filters.get("source") is not None:
+            conditions.append("job_source = %s")
+            params.append(filters["source"])
+
+        applied = filters.get("applied")
+        owner_id = filters.get("owner_id")
+        if applied is True and not owner_id:
+            conditions.append("FALSE")
+        elif applied is True:
+            conditions.append(
+                """EXISTS (
+                    SELECT 1 FROM applications a
+                    WHERE a.job_id = jobs.id AND a.user_id = %s::uuid
+                )"""
+            )
+            params.append(owner_id)
+        elif applied is False and owner_id:
+            conditions.append(
+                """NOT EXISTS (
+                    SELECT 1 FROM applications a
+                    WHERE a.job_id = jobs.id AND a.user_id = %s::uuid
+                )"""
+            )
+            params.append(owner_id)
+
+        return " AND ".join(conditions), params
+
     def get_jobs_filtered(self, filters: dict,
                     limit: int = 26, offset: int = 0) -> list:
+        where_clause, params = self._listing_clause(filters)
+        params = [*params, limit, offset]
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-
-            conditions = ["opportunity_score IS NOT NULL"]
-            params = []
-
-            if filters.get("min_score") is not None:
-                conditions.append("opportunity_score >= %s")
-                params.append(filters["min_score"])
-
-            if filters.get("days_fresh") is not None:
-                conditions.append("date_found >= NOW() - (%s * INTERVAL '1 day')")
-                params.append(filters["days_fresh"])
-
-            if filters.get("is_remote") is not None:
-                conditions.append("remote = %s")
-                params.append(filters["is_remote"])
-
-            if filters.get("visa_sponsorship") is not None:
-                conditions.append("visa_sponsorship = %s")
-                params.append(filters["visa_sponsorship"])
-
-            if filters.get("source") is not None:
-                conditions.append("job_source = %s")
-                params.append(filters["source"])
-
-            if filters.get("exclude_applied"):
-                conditions.append("applied = FALSE")
-
-            where_clause = " AND ".join(conditions)
-
-            query = f"""
+            cursor.execute(
+                f"""
                 SELECT *
                 FROM jobs
                 WHERE {where_clause}
-                ORDER BY date_found DESC, opportunity_score DESC
+                ORDER BY date_found DESC, opportunity_score DESC, id DESC
                 LIMIT %s OFFSET %s
-            """
-            params.extend([limit, offset])
-            cursor.execute(query, params)
+                """,
+                params,
+            )
             rows = cursor.fetchall()
 
         return [dict(row) for row in rows]
 
     def count_jobs_filtered(self, filters: dict) -> int:
+        where_clause, params = self._listing_clause(filters)
         with self.get_conn() as conn:
             cursor = conn.cursor()
-
-            conditions = ["opportunity_score IS NOT NULL"]
-            params = []
-
-            if filters.get("min_score") is not None:
-                conditions.append("opportunity_score >= %s")
-                params.append(filters["min_score"])
-
-            if filters.get("days_fresh") is not None:
-                conditions.append("date_found >= NOW() - (%s * INTERVAL '1 day')")
-                params.append(filters["days_fresh"])
-
-            if filters.get("is_remote") is not None:
-                conditions.append("remote = %s")
-                params.append(filters["is_remote"])
-
-            if filters.get("visa_sponsorship") is not None:
-                conditions.append("visa_sponsorship = %s")
-                params.append(filters["visa_sponsorship"])
-
-            if filters.get("source") is not None:
-                conditions.append("job_source = %s")
-                params.append(filters["source"])
-
-            if filters.get("exclude_applied"):
-                conditions.append("applied = FALSE")
-
-            where_clause = " AND ".join(conditions)
             cursor.execute(
                 f"SELECT COUNT(*) FROM jobs WHERE {where_clause}",
-                params
+                params,
             )
             return cursor.fetchone()[0]
 
@@ -501,56 +554,82 @@ class DBClient:
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def upsert_application(self, job_id: int, stage: str) -> dict:
-        """
-        Creates or updates an application row.
-        The sync trigger (trg_sync_application_to_opportunity) automatically
-        mirrors the stage into jobs.applied / response_status / interview_stage
-        — no second write needed in application code.
+    def upsert_application(self, job_id: int, stage: str,
+                           user_id: str | None = None) -> dict:
+        """Create or update one application.
+
+        A user id uses the owned unique index and does not mirror jobs.applied.
+        A missing user id keeps the personal NULL-owner conflict target for the
+        existing database regression. HTTP routes always pass a user id.
         """
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cursor.execute("""
-                INSERT INTO applications (job_id, stage)
-                VALUES (%s, %s)
-                ON CONFLICT (job_id) WHERE user_id IS NULL
-                DO UPDATE SET stage = EXCLUDED.stage, updated_at = NOW()
-                RETURNING *
-            """, (job_id, stage))
+            if user_id is None:
+                cursor.execute("""
+                    INSERT INTO applications (job_id, stage)
+                    VALUES (%s, %s)
+                    ON CONFLICT (job_id) WHERE user_id IS NULL
+                    DO UPDATE SET stage = EXCLUDED.stage, updated_at = NOW()
+                    RETURNING *
+                """, (job_id, stage))
+            else:
+                cursor.execute("""
+                    INSERT INTO applications (job_id, stage, user_id)
+                    VALUES (%s, %s, %s::uuid)
+                    ON CONFLICT (user_id, job_id) WHERE user_id IS NOT NULL
+                    DO UPDATE SET stage = EXCLUDED.stage, updated_at = NOW()
+                    RETURNING *
+                """, (job_id, stage, user_id))
             return dict(cursor.fetchone())
 
+    def _application_select(self) -> str:
+        return """
+            SELECT
+                a.id,
+                a.job_id,
+                a.stage,
+                a.applied_at,
+                a.notes,
+                a.updated_at,
+                j.role                AS title,
+                j.company,
+                j.opportunity_score,
+                j.job_source,
+                j.apply_link
+            FROM applications a
+            JOIN jobs j ON a.job_id = j.id
+        """
+
     def get_all_applications(self) -> list:
-        """Returns all applications joined with their job's title/company/score."""
+        """Returns every application. Internal checks only; the API does not call this."""
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cursor.execute("""
-                SELECT
-                    a.id,
-                    a.job_id,
-                    a.stage,
-                    a.applied_at,
-                    a.notes,
-                    a.updated_at,
-                    j.role                AS title,
-                    j.company,
-                    j.opportunity_score,
-                    j.job_source,
-                    j.apply_link
-                FROM applications a
-                JOIN jobs j ON a.job_id = j.id
-                ORDER BY a.updated_at DESC
-            """)
+            cursor.execute(
+                self._application_select() + " ORDER BY a.updated_at DESC"
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def get_applications(self, user_id: str) -> list:
+        """Returns one client's applications. NULL-owner rows stay hidden."""
+        with self.get_conn() as conn:
+            cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cursor.execute(
+                self._application_select()
+                + " WHERE a.user_id = %s::uuid ORDER BY a.updated_at DESC, a.id",
+                (user_id,),
+            )
             return [dict(row) for row in cursor.fetchall()]
 
     def update_application(self, application_id: str,
                         stage: str | None,
-                        notes: str | None) -> dict | None:
-        """Partial-update an application (stage and/or notes)."""
+                        notes: str | None,
+                        user_id: str) -> dict | None:
+        """Partial-update an application the caller owns."""
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
             set_parts = ["updated_at = NOW()"]
-            params = []
+            params: list = []
 
             if stage is not None:
                 set_parts.append("stage = %s")
@@ -560,17 +639,28 @@ class DBClient:
                 set_parts.append("notes = %s")
                 params.append(notes)
 
-            params.append(application_id)
+            params.extend([application_id, user_id])
 
             cursor.execute(f"""
                 UPDATE applications
                 SET {', '.join(set_parts)}
-                WHERE id = %s::uuid
+                WHERE id = %s::uuid AND user_id = %s::uuid
                 RETURNING *
             """, params)
 
             row = cursor.fetchone()
             return dict(row) if row else None
+
+    def get_jobs_by_ids(self, job_ids: list[int]) -> list:
+        if not job_ids:
+            return []
+        with self.get_conn() as conn:
+            cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+            cursor.execute(
+                "SELECT * FROM jobs WHERE id = ANY(%s)",
+                (job_ids,),
+            )
+            return [dict(row) for row in cursor.fetchall()]
 
     def upsert_device_token(self, token: str, platform: str = "ios") -> None:
         """Registers an APNs device token. Idempotent."""
@@ -583,10 +673,9 @@ class DBClient:
                 DO UPDATE SET updated_at = NOW()
             """, (token, platform))
 
-    def get_dashboard_stats(self) -> dict:
+    def get_dashboard_stats(self, user_id: str) -> dict:
         """
-        Aggregated pipeline and application statistics for the iOS Analytics tab.
-        Called by GET /stats.
+        Catalog aggregates stay global. The funnel counts one client's rows.
         """
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
@@ -602,14 +691,15 @@ class DBClient:
             """)
             agg = dict(cursor.fetchone())
 
-            # ── Application funnel ────────────────────────────────────────
+            # ── Application funnel for this client ────────────────────────
             cursor.execute("""
                 SELECT
                     COUNT(*)                                          AS applied_count,
                     COUNT(CASE WHEN stage = 'replied'   THEN 1 END)  AS replied_count,
                     COUNT(CASE WHEN stage = 'interview' THEN 1 END)  AS interview_count
                 FROM applications
-            """)
+                WHERE user_id = %s::uuid
+            """, (user_id,))
             app_stats = dict(cursor.fetchone())
 
             applied_count = app_stats.get("applied_count") or 1
@@ -814,11 +904,12 @@ class DBClient:
                 return cursor.rowcount
 
     def close(self):
-        """Closes all connections in the pool."""
+        """Closes all connections in the pool. A later query opens a new pool."""
         if self._pool is None:
             return
         self._pool.closeall()
         self._pool = None
+        self._checkout = None
         print("[DB] Connection pool closed.")
 
 
@@ -828,5 +919,5 @@ class DBClient:
 # db_client  — used by api/main.py (iOS API layer)
 # db         — legacy alias — keeps all existing scraper imports working
 # ─────────────────────────────────────────────────────────────────────────────
-db_client = DBClient(min_connections=2, max_connections=10)  
+db_client = DBClient(connect=False)
 db = db_client
