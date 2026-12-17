@@ -1,6 +1,7 @@
 from logging.config import fileConfig
 import os
 import sys
+from urllib.parse import urlparse
 
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
@@ -13,7 +14,23 @@ from storage.rehearsal import resolve_migration_url
 
 config = context.config
 
-config.set_main_option("sqlalchemy.url", resolve_migration_url().replace("%", "%%"))
+
+def _sqlalchemy_url(url: str) -> str:
+    """Keep Alembic on psycopg2.
+
+    SQLAlchemy 2.1 treats a bare postgresql:// URL as the psycopg 3 dialect.
+    This project installs psycopg2-binary and does not install psycopg.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme in {"postgres", "postgresql"}:
+        parsed = parsed._replace(scheme="postgresql+psycopg2")
+    return parsed.geturl()
+
+
+config.set_main_option(
+    "sqlalchemy.url",
+    _sqlalchemy_url(resolve_migration_url()).replace("%", "%%"),
+)
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:

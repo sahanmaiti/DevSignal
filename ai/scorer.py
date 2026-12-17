@@ -257,6 +257,3 @@ class OpportunityScorer:
                 time.sleep(delay_seconds)
 
         return results
-
-
-from storage.db_client import DBClient

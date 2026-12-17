@@ -13,3 +13,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # devsignal_postgres_data is a PostgreSQL 16 directory mounted at
+      # /var/lib/postgresql/data. Major image bumps are not upgrades.
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major

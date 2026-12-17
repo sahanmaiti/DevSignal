@@ -17,6 +17,7 @@ from contextlib import contextmanager
 import json
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config.settings import DATABASE_URL
@@ -29,27 +30,52 @@ class DBClient:
     a new connection for every query.
     """
 
-    def __init__(self, min_connections: int = 1, max_connections: int = 5, dsn: str | None = None):
-        print(f"[DB] Connecting to PostgreSQL...")
-        target = dsn or DATABASE_URL
+    def __init__(
+        self,
+        min_connections: int = 1,
+        max_connections: int = 5,
+        dsn: str | None = None,
+        *,
+        connect: bool | None = None,
+    ):
+        self._connect_lock = threading.Lock()
+        self._pool = None
+        self._min_connections = min_connections
+        self._max_connections = max_connections
+        self._dsn = dsn or DATABASE_URL
+        # Scripts and the API still fail at startup when PostgreSQL is down.
+        # Pytest has already imported this module before collection, including
+        # unit tests that never open a connection.
+        if connect is None:
+            connect = "pytest" not in sys.modules
+        if connect:
+            self._connect()
 
-        try:
-            self._pool = pool.ThreadedConnectionPool(
-                minconn=min_connections,
-                maxconn=max_connections,
-                dsn=target,
-            )
-            print(f"[DB] Connection pool ready ({min_connections}-{max_connections} connections)")
-
-        except psycopg2.OperationalError as e:
-            print(f"\n[DB] FATAL: Could not connect to PostgreSQL.")
-            print(f"[DB] Error: {e}")
-            print(f"\n[DB] Checklist:")
-            print(f"  1. Is Docker running?  →  open Docker Desktop")
-            print(f"  2. Are containers up?  →  docker compose ps")
-            print(f"  3. Is Postgres healthy? →  docker compose logs postgres")
-            print(f"  4. Is port 5433 free?  →  lsof -i :5433")
-            raise
+    def _connect(self) -> None:
+        if self._pool is not None:
+            return
+        with self._connect_lock:
+            if self._pool is not None:
+                return
+            print("[DB] Connecting to PostgreSQL...")
+            try:
+                self._pool = pool.ThreadedConnectionPool(
+                    minconn=self._min_connections,
+                    maxconn=self._max_connections,
+                    dsn=self._dsn,
+                )
+                print(
+                    f"[DB] Connection pool ready ({self._min_connections}-{self._max_connections} connections)"
+                )
+            except psycopg2.OperationalError as e:
+                print("\n[DB] FATAL: Could not connect to PostgreSQL.")
+                print(f"[DB] Error: {e}")
+                print("\n[DB] Checklist:")
+                print("  1. Is Docker running?  →  open Docker Desktop")
+                print("  2. Are containers up?  →  docker compose ps")
+                print("  3. Is Postgres healthy? →  docker compose logs postgres")
+                print("  4. Is port 5433 free?  →  lsof -i :5433")
+                raise
 
     # ─────────────────────────────────────────────────────────────────────
     # CONNECTION CONTEXT MANAGER
@@ -57,6 +83,7 @@ class DBClient:
 
     @contextmanager
     def get_conn(self):
+        self._connect()
         conn = self._pool.getconn()
         try:
             yield conn
@@ -788,7 +815,10 @@ class DBClient:
 
     def close(self):
         """Closes all connections in the pool."""
+        if self._pool is None:
+            return
         self._pool.closeall()
+        self._pool = None
         print("[DB] Connection pool closed.")
 
 
