@@ -15,7 +15,7 @@ services:
     # a newer image on /var/lib/postgresql/data is not an upgrade. A major
     # upgrade needs its own data directory and a rehearsed dump/restore.
     # CI uses the same major (.github/workflows/ci.yml).
-    image: postgres:19-alpine
+    image: postgres:16-alpine
 
     # A human-friendly name for the container (shows up in Docker Desktop)
     container_name: devsignal_postgres
