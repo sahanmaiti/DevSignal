@@ -19,11 +19,13 @@ import re
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scrapers.base_scraper import BaseScraper
+from scrapers.listing import canonicalize_url, detect_visa, parse_posted_at
+from scrapers.outcome import SourceFetch
+from scrapers.roster import spec_for
 from config.keywords import (
     IOS_ROLE_KEYWORDS,
     IOS_TECH_KEYWORDS,
     EXCLUDE_KEYWORDS,
-    VISA_POSITIVE_PHRASES,
 )
 
 
@@ -47,67 +49,117 @@ class RemoteOKScraper(BaseScraper):
     """
 
     SOURCE_NAME = "RemoteOK"
-    API_URL     = "https://remoteok.com/api"
 
     def fetch_jobs(self) -> list[dict]:
-        """
-        Calls the RemoteOK API, filters for iOS-relevant jobs,
-        and returns them as a list of normalized-ready dicts.
-        """
-        # Make the HTTP GET request
-        # timeout=15 means: if the server doesn't respond in 15 seconds, raise an error
-        response = self.session.get(self.API_URL, timeout=15)
+        """Legacy list entry. Pilot code calls collect() and keeps the status."""
 
-        # raise_for_status() checks the HTTP status code.
-        # If it's 4xx or 5xx (error), it raises an HTTPError exception.
-        # If it's 200 (success), it does nothing and we continue.
-        response.raise_for_status()
+        result = self.collect()
+        if result.status == "unavailable":
+            print(f"[{self.SOURCE_NAME}] unavailable ({result.error_code})")
+            return []
+        if result.status in ("ok", "empty"):
+            return result.jobs
+        raise RuntimeError(result.error_code or result.status)
 
-        # Parse the JSON response body into a Python list
-        # response.json() is equivalent to json.loads(response.text)
-        all_listings = response.json()
+    def collect(self, *, live: bool | None = None) -> SourceFetch:
+        """Return one bounded RemoteOK result. Live stays off unless the roster says otherwise."""
 
-        # The first element is API metadata — skip it with [1:]
-        # This is RemoteOK's quirk — check their API docs for explanation
-        job_listings = all_listings[1:]
+        spec = spec_for(self.SOURCE_NAME)
+        enabled = spec.live if live is None else live
+        if not enabled:
+            return SourceFetch(
+                source=self.SOURCE_NAME,
+                status="unavailable",
+                limit_requests=spec.max_requests,
+                limit_bytes=spec.max_body_bytes,
+                error_code="live_disabled",
+            )
+        self.begin_bounded(
+            max_requests=spec.max_requests,
+            timeout_seconds=spec.timeout_seconds,
+            max_body_bytes=spec.max_body_bytes,
+        )
+        return self._collect_live(spec)
 
-        ios_jobs = []
+    def _collect_live(self, spec) -> SourceFetch:
+        import json
 
-        for listing in job_listings:
-            # Extract the fields we care about
-            title       = listing.get("position", "")
-            company     = listing.get("company", "")
-            tags        = listing.get("tags", [])         # this is a Python list
-            description = listing.get("description", "")
-            url         = listing.get("url", "")
+        result = self.bounded_get(spec.urls[0])
+        common = {
+            "requests": self._fetch_requests,
+            "bytes_read": self._fetch_bytes,
+            "limit_requests": spec.max_requests,
+            "limit_bytes": spec.max_body_bytes,
+        }
+        if result.status != "ok":
+            return SourceFetch(
+                source=self.SOURCE_NAME,
+                status=result.status,
+                error_code=result.error_code,
+                **common,
+            )
+        try:
+            payload = json.loads(result.body.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return SourceFetch(
+                source=self.SOURCE_NAME,
+                status="parse",
+                error_code="malformed_json",
+                **common,
+            )
+        if not isinstance(payload, list):
+            return SourceFetch(
+                source=self.SOURCE_NAME,
+                status="parse",
+                error_code="unexpected_shape",
+                **common,
+            )
 
-            # Build a single searchable string from title + tags
-            # We lowercase everything for case-insensitive matching
-            searchable = (title + " " + " ".join(tags)).lower()
-
-            # Check 1: Is this an iOS-relevant job?
-            if not self._is_ios_relevant(searchable):
-                continue   # skip this listing, move to the next
-
-            # Check 2: Does it have exclusion keywords?
-            if self._should_exclude(title.lower()):
+        jobs = []
+        for listing in payload[1:]:
+            if not isinstance(listing, dict):
                 continue
+            raw = self._raw_from_listing(listing)
+            if raw:
+                jobs.append(raw)
+        return SourceFetch(
+            source=self.SOURCE_NAME,
+            status="ok" if jobs else "empty",
+            jobs=jobs,
+            **common,
+        )
 
-            # If we passed both checks, this is a good opportunity — keep it
-            ios_jobs.append({
-                "company":     company,
-                "role":        title,
-                "location":    "Remote",     # RemoteOK is 100% remote jobs
-                "remote":      "Yes",
-                "visa":        self._detect_visa(description),
-                "experience":  self._extract_experience(description + " " + title),
-                "tags":        ", ".join(tags),
-                "url":         url,
-                "description": self._clean_html(description),
-                "salary":      self._format_salary(listing),
-            })
-
-        return ios_jobs
+    def _raw_from_listing(self, listing: dict) -> dict | None:
+        source_id = listing.get("id")
+        if source_id is None or str(source_id).strip() == "":
+            return None
+        title = listing.get("position") or ""
+        tags = listing.get("tags") or []
+        if isinstance(tags, str):
+            tags = [part.strip() for part in tags.split(",") if part.strip()]
+        tags = [str(tag) for tag in tags if str(tag).strip()]
+        description = self._clean_html(listing.get("description") or "")
+        searchable = (title + " " + " ".join(tags)).lower()
+        if not self._is_ios_relevant(searchable):
+            return None
+        if self._should_exclude(title.lower()):
+            return None
+        canonical = canonicalize_url(listing.get("url") or "")
+        if not canonical:
+            return None
+        return {
+            "company": listing.get("company") or "",
+            "role": title,
+            "location": (listing.get("location") or "").strip(),
+            "remote": "Yes",
+            "visa": self._detect_visa(description),
+            "experience": "",
+            "tags": ", ".join(tags),
+            "url": canonical,
+            "description": description,
+            "source_job_id": str(source_id).strip(),
+            "posted_at": parse_posted_at(listing.get("date")),
+        }
 
     # ─────────────────────────────────────────────────────────────────────────
     # PRIVATE HELPER METHODS
@@ -145,17 +197,7 @@ class RemoteOKScraper(BaseScraper):
         Scans the description for visa sponsorship signals.
         Returns "Yes", "No", or "Unknown".
         """
-        text = description.lower()
-
-        for phrase in VISA_POSITIVE_PHRASES:
-            if phrase in text:
-                return "Yes"
-
-        # Negative signals
-        if "no visa" in text or "not able to sponsor" in text or "citizens only" in text:
-            return "No"
-
-        return "Unknown"
+        return detect_visa(description)
 
     def _extract_experience(self, text: str) -> str:
         """
@@ -180,8 +222,7 @@ class RemoteOKScraper(BaseScraper):
         clean = re.sub(r'<[^>]+>', ' ', html)
         # Collapse multiple spaces/newlines into a single space
         clean = re.sub(r'\s+', ' ', clean).strip()
-        # Limit to 800 characters — enough context without being bloated
-        return clean[:800]
+        return clean[:1000]
 
     def _format_salary(self, listing: dict) -> str:
         """

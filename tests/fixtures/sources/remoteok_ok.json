@@ -1,0 +1,28 @@
+[
+  {"legal": "RemoteOK metadata"},
+  {
+    "id": "skip-backend",
+    "position": "Backend Engineer",
+    "company": "Skip Co",
+    "tags": ["python"],
+    "url": "https://example.com/backend",
+    "description": "Django services"
+  },
+  {
+    "id": "rok-42",
+    "position": "iOS Engineer",
+    "company": "Acme",
+    "tags": ["swift", "ios"],
+    "url": "https://RemoteOK.com/remote-jobs/42?ref=board",
+    "date": "2026-12-17T12:00:00Z",
+    "location": "",
+    "description": "<p>Build iOS apps with Swift and SwiftUI.</p>"
+  },
+  {
+    "position": "Swift Intern",
+    "company": "No Id",
+    "tags": ["swift"],
+    "url": "https://example.com/noid",
+    "description": "Swift intern"
+  }
+]
