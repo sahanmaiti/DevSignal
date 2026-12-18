@@ -14,6 +14,8 @@ from processors.job_parser import (
     extract_remote, extract_visa, parse_job,
 )
 from processors.filter_engine import filter_jobs, _should_drop
+from processors.source_batch import prepare_source_batch
+from scrapers.outcome import SourceFetch
 
 
 # ── job_parser tests ─────────────────────────────────────────
@@ -111,6 +113,87 @@ def test_filter_jobs_list():
     result = filter_jobs(jobs)
     assert len(result) == 1
     assert result[0]["role"] == "iOS Intern"
+
+
+def _raw(source_id, url, **overrides):
+    job = {
+        "source_job_id": source_id,
+        "company": "Acme",
+        "role": "iOS Engineer",
+        "url": url,
+        "description": "Build iOS apps with Swift and SwiftUI.",
+        "tags": "swift",
+        "remote": "Yes",
+        "visa": "Unknown",
+        "location": "",
+        "posted_at": "2026-12-17T12:00:00Z",
+    }
+    job.update(overrides)
+    return job
+
+
+def test_prepare_aliases_canonical_url_and_keeps_identity():
+    fetch = SourceFetch(
+        source="RemoteOK",
+        status="ok",
+        jobs=[
+            _raw("same", "https://Example.com/jobs/1/?ref=a"),
+            _raw("same", "https://example.com/jobs/1"),
+            _raw("other", "https://example.com/jobs/1#section"),
+        ],
+    )
+    prepared = prepare_source_batch(fetch)
+    assert prepared.status == "ok"
+    assert prepared.aliased == 2
+    assert len(prepared.jobs) == 1
+    job = prepared.jobs[0]
+    assert job["source_job_id"] == "same"
+    assert job["source_url"] == "https://example.com/jobs/1"
+    assert job["apply_link"] == "https://example.com/jobs/1"
+    assert job["posted_at"] == "2026-12-17T12:00:00Z"
+    assert job["recruiter_name"] == ""
+    assert job["recruiter_role"] == ""
+    assert job["linkedin_profile"] == ""
+    assert job["email"] == ""
+    assert job["visa_sponsorship"] == "Unknown"
+    assert len(job["description_raw"]) <= 1000
+    assert len(job["job_hash"]) == 32
+
+
+def test_prepare_caps_description_and_drops_non_roster_rows():
+    long_job = _raw("long", "https://example.com/long")
+    long_job["description"] = "Swift " + ("x" * 2000)
+    senior = _raw("senior", "https://example.com/senior", role="Senior iOS Engineer")
+    missing = _raw("", "https://example.com/missing")
+    prepared = prepare_source_batch(
+        SourceFetch(source="RemoteOK", status="ok", jobs=[long_job, senior, missing])
+    )
+    assert prepared.status == "ok"
+    assert len(prepared.jobs) == 1
+    assert prepared.jobs[0]["source_job_id"] == "long"
+    assert len(prepared.jobs[0]["description_raw"]) == 1000
+
+
+def test_prepare_keeps_failed_and_empty_fetches_unwritten():
+    raw = _raw("keep", "https://example.com/keep")
+    for status in ("empty", "timeout", "denied", "parse", "truncated", "failed", "unavailable"):
+        prepared = prepare_source_batch(
+            SourceFetch(source="RemoteOK", status=status, jobs=[raw], error_code=status)
+        )
+        assert prepared.status == status
+        assert prepared.jobs == []
+
+
+def test_prepare_all_filtered_jobs_are_empty():
+    prepared = prepare_source_batch(
+        SourceFetch(
+            source="FixtureBoard",
+            status="ok",
+            jobs=[_raw("senior", "https://example.com/senior", role="Senior iOS Engineer")],
+        )
+    )
+    assert prepared.status == "empty"
+    assert prepared.jobs == []
 
 
 if __name__ == "__main__":

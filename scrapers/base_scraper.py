@@ -17,6 +17,11 @@ import re
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
+from scrapers.outcome import BoundedResponse
+
+
+PILOT_USER_AGENT = "DevSignalPilot/0.1 (job discovery; local operator)"
+
 
 class BaseScraper(ABC):
     """
@@ -30,7 +35,7 @@ class BaseScraper(ABC):
     # Example: SOURCE_NAME = "RemoteOK"
     SOURCE_NAME: str = ""
 
-    def __init__(self):
+    def __init__(self, transport=None):
         """
         Creates a reusable HTTP session.
 
@@ -38,8 +43,17 @@ class BaseScraper(ABC):
         A session keeps connections open between requests (connection pooling),
         maintains headers across all requests, and handles cookies automatically.
         Much more efficient than opening a fresh connection every time.
+
+        transport, when set, replaces the network call inside bounded_get.
+        Tests use it so fixture runs do not open a socket.
         """
+        self.transport = transport
         self.session = requests.Session()
+        self._fetch_requests = 0
+        self._fetch_bytes = 0
+        self._fetch_limit_requests = 0
+        self._fetch_timeout = 15
+        self._fetch_limit_bytes = 0
 
         # Set headers that make requests look like they come from a real browser.
         # Some websites block requests without a User-Agent header,
@@ -164,8 +178,78 @@ class BaseScraper(ABC):
         # md5() creates a hash object, hexdigest() converts it to a hex string
         return hashlib.md5(raw_string.encode("utf-8")).hexdigest()
 
+    def begin_bounded(self, *, max_requests: int, timeout_seconds: float, max_body_bytes: int) -> None:
+        """Reset per-collect counters before the first bounded_get."""
+
+        self._fetch_requests = 0
+        self._fetch_bytes = 0
+        self._fetch_limit_requests = max_requests
+        self._fetch_timeout = timeout_seconds
+        self._fetch_limit_bytes = max_body_bytes
+
+    def bounded_get(self, url: str) -> BoundedResponse:
+        """GET one URL with the roster cap. Non-ok bodies are not returned for parsing."""
+
+        if self._fetch_requests >= self._fetch_limit_requests:
+            return BoundedResponse(status="failed", error_code="request_cap")
+        self._fetch_requests += 1
+        response = None
+        try:
+            if self.transport is not None:
+                response = self.transport(url, self._fetch_timeout)
+            else:
+                response = self.session.get(
+                    url,
+                    timeout=self._fetch_timeout,
+                    stream=True,
+                    headers={
+                        "User-Agent": PILOT_USER_AGENT,
+                        "Accept": "application/json, application/rss+xml, application/xml, text/xml, */*",
+                    },
+                )
+        except requests.exceptions.Timeout:
+            return BoundedResponse(status="timeout", error_code="timeout")
+        except requests.exceptions.ConnectionError:
+            return BoundedResponse(status="failed", error_code="connection")
+        except requests.exceptions.RequestException:
+            return BoundedResponse(status="failed", error_code="request")
+
+        try:
+            code = int(getattr(response, "status_code", 0) or 0)
+            read_status, body, nbytes = _read_capped(response, self._fetch_limit_bytes)
+            self._fetch_bytes += nbytes
+            if read_status == "truncated":
+                return BoundedResponse(
+                    status="truncated",
+                    error_code="body_cap",
+                    bytes_read=nbytes,
+                )
+            if code in (401, 403):
+                return BoundedResponse(
+                    status="denied",
+                    error_code=f"http_{code}",
+                    bytes_read=nbytes,
+                )
+            if code == 429:
+                return BoundedResponse(
+                    status="rate_limited",
+                    error_code="http_429",
+                    bytes_read=nbytes,
+                )
+            if code != 200:
+                return BoundedResponse(
+                    status="failed",
+                    error_code=f"http_{code}",
+                    bytes_read=nbytes,
+                )
+            return BoundedResponse(status="ok", body=body, bytes_read=nbytes)
+        finally:
+            closer = getattr(response, "close", None)
+            if closer:
+                closer()
+
     # ─────────────────────────────────────────────────────────────────────────
-    # RUN — the main public entry point
+    # RUN — legacy list entry point. Pilot discovery uses collect().
     # ─────────────────────────────────────────────────────────────────────────
 
     def run(self) -> list[dict]:
@@ -205,3 +289,31 @@ class BaseScraper(ABC):
             # Catch-all: log the error but don't crash the whole pipeline
             print(f"[{self.SOURCE_NAME}] ERROR: Unexpected error — {type(e).__name__}: {e}")
             return []
+
+
+def _header(response, name: str):
+    headers = getattr(response, "headers", {}) or {}
+    if hasattr(headers, "get"):
+        value = headers.get(name)
+        if value is not None:
+            return value
+        return headers.get(name.lower())
+    return None
+
+
+def _read_capped(response, max_bytes: int) -> tuple[str, bytes, int]:
+    """Read at most max_bytes. Oversize responses are discarded."""
+
+    declared = _header(response, "Content-Length")
+    if declared is not None and str(declared).isdigit() and int(declared) > max_bytes:
+        return "truncated", b"", 0
+    chunks = []
+    total = 0
+    for chunk in response.iter_content(65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            return "truncated", b"", total
+        chunks.append(chunk)
+    return "ok", b"".join(chunks), total

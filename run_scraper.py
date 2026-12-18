@@ -1,36 +1,13 @@
 # run_scraper.py
-# Full pipeline — all working scrapers, retired blocked ones
+# Pilot roster only. Parked adapters stay importable and are not constructed.
 
 import sys
 import os
-import time
-import subprocess
-import concurrent.futures   
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# ── Tier 1: Free public APIs ─────────────────────────────────────────────
-from scrapers.remoteok_scraper import RemoteOKScraper
-from scrapers.hackernews_scraper import HackerNewsScraper
-from scrapers.yc_scraper import YCScraper
-from scrapers.remotive_scraper import RemotiveScraper
-from scrapers.arbeitnow_scraper import ArbeitnowScraper
-from scrapers.himalayas_scraper import HimalayasScraper
-from scrapers.jobspresso_scraper import JobspressoScraper
-from scrapers.weworkremotely_scraper import WeWorkRemotelyScraper
-from scrapers.startupjobs_scraper import StartupJobsScraper
-
-# ── Tier 2: API-keyed scrapers ───────────────────────────────────────────
-from scrapers.google_jobs_scraper import GoogleJobsScraper
-from scrapers.adzuna_scraper import AdzunaScraper
-
-# ── Tier 3: Best-effort scraping ─────────────────────────────────────────
-from scrapers.arc_scraper import ArcScraper
-from scrapers.cutshort_scraper import CutshortScraper
-
-from processors.job_parser import parse_jobs
-from processors.filter_engine import filter_jobs
-from processors.deduplicator import deduplicate
+from processors.source_batch import load_source_fetches
+from scrapers.roster import pilot_specs
 
 from storage.db_client import db
 
@@ -40,169 +17,99 @@ from notifications.telegram_bot import (
     send_error_alert,
 )
 
-from config.settings import (
-    SERPER_API_KEY,
-    ADZUNA_APP_ID,
-)
-
 
 def print_line(char="─", width=65):
     print(char * width)
 
 
+def collect_pilot():
+    print()
+    print_line()
+    print("  PILOT ROSTER")
+    print_line()
 
-def run_tier(scrapers, label, delay=0):
-    print(f"\n{'─' * 65}")
-    print(f"  {label}")
-    print(f"{'─' * 65}")
+    fetches = []
+    for spec in pilot_specs():
+        fetch = spec.adapter().collect()
+        shown = len(fetch.jobs) if fetch.status == "ok" else 0
+        detail = f" {fetch.error_code}" if fetch.error_code else ""
+        print(
+            f"  [{fetch.source}] {fetch.status}{detail} "
+            f"requests={fetch.requests}/{fetch.limit_requests} "
+            f"bytes={fetch.bytes_read}/{fetch.limit_bytes} jobs={shown}"
+        )
+        fetches.append(fetch)
 
-    all_jobs = []
-    counts   = {}
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        future_to_scraper = {
-            pool.submit(scraper.run): scraper
-            for scraper in scrapers
-        }
-
-        for future in concurrent.futures.as_completed(future_to_scraper):
-            scraper = future_to_scraper[future]
-            try:
-                jobs = future.result()
-                counts[scraper.SOURCE_NAME] = len(jobs)
-                all_jobs.extend(jobs)
-            except Exception as e:
-                print(f"  [{scraper.SOURCE_NAME}] FATAL: {e}")
-                counts[scraper.SOURCE_NAME] = 0
-
-    if delay:
-        time.sleep(delay)
-
-    return all_jobs, counts
+    if fetches and all(fetch.status == "unavailable" for fetch in fetches):
+        print("  Live fetch is disabled until source terms are approved. Gate 3 stays open.")
+    return fetches
 
 
 def main():
     print()
     print_line("═")
-    print("  DevSignal — Full Pipeline")
+    print("  DevSignal — Pilot discovery")
     print_line("═")
 
     run_id = db.start_scrape_run(triggered_by="manual")
 
     errors = ""
-    all_raw_jobs = []
+    kept_jobs = []
     source_counts = {}
-    filtered_jobs = []
-    new_jobs = []
     inserted = 0
 
     try:
-        # ── Tier 1 ──────────────────────────────────────────────────────
-        t1_jobs, t1_counts = run_tier(
-            [
-                RemoteOKScraper(),
-                HackerNewsScraper(),
-                YCScraper(),
-                RemotiveScraper(),
-                ArbeitnowScraper(),
-                HimalayasScraper(),
-                JobspressoScraper(),
-                WeWorkRemotelyScraper(),
-                StartupJobsScraper(),
-            ],
-            "TIER 1 — Free public APIs"
-        )
-
-        all_raw_jobs.extend(t1_jobs)
-        source_counts.update(t1_counts)
-
-        # ── Tier 2 ──────────────────────────────────────────────────────
-        t2_scrapers = []
-
-        if SERPER_API_KEY:
-            t2_scrapers.append(GoogleJobsScraper())
-        else:
-            print("\n  [Tier 2] Google Jobs skipped — add SERPER_API_KEY")
-
-        if ADZUNA_APP_ID:
-            t2_scrapers.append(AdzunaScraper())
-        else:
-            print("  [Tier 2] Adzuna skipped — add ADZUNA_APP_ID")
-
-        if t2_scrapers:
-            t2_jobs, t2_counts = run_tier(
-                t2_scrapers,
-                "TIER 2 — API-keyed scrapers"
+        fetches = collect_pilot()
+        report = load_source_fetches(db, fetches)
+        kept_jobs = report.jobs
+        for source in report.sources:
+            source_counts[source.source] = len(source.jobs)
+            print(
+                f"  [{source.source}] load={source.status} "
+                f"kept={len(source.jobs)} aliased={source.aliased} "
+                f"inserted={len(source.inserted)} updated={len(source.updated)} "
+                f"expired={source.expired}"
             )
+        inserted = sum(len(source.inserted) for source in report.sources)
+        problems = [
+            f"{fetch.source}:{fetch.status}"
+            for fetch in fetches
+            if fetch.status not in ("ok", "empty", "unavailable")
+        ]
+        errors = ", ".join(problems)
 
-            all_raw_jobs.extend(t2_jobs)
-            source_counts.update(t2_counts)
-
-        # ── Tier 3 ──────────────────────────────────────────────────────
-        t3_jobs, t3_counts = run_tier(
-            [
-                ArcScraper(),
-                CutshortScraper(),
-            ],
-            "TIER 3 — Best-effort scraping",
-            delay=1.5
-        )
-
-        all_raw_jobs.extend(t3_jobs)
-        source_counts.update(t3_counts)
-
-        # ── Source Summary ──────────────────────────────────────────────
         print()
         print_line("═")
         print("  Source breakdown:")
         print_line()
-
-        for source, count in sorted(
-            source_counts.items(),
-            key=lambda x: x[1],
-            reverse=True
-        ):
+        for source, count in sorted(source_counts.items(), key=lambda item: item[1], reverse=True):
             bar = "█" * min(count, 30)
             print(f"  {source:<25} {bar} {count}")
-
         print_line()
-        print(f"  {'TOTAL':<25} {len(all_raw_jobs)}")
+        print(f"  {'TOTAL':<25} {len(kept_jobs)}")
         print_line("═")
 
-        # ── Processing ──────────────────────────────────────────────────
         print()
-
-        parsed_jobs = parse_jobs(all_raw_jobs)
-        filtered_jobs = filter_jobs(parsed_jobs)
-        new_jobs = deduplicate(filtered_jobs)
-
-        # ── Insert ──────────────────────────────────────────────────────
-        print()
-
-        if new_jobs:
-            inserted = db.insert_jobs(new_jobs)
+        if inserted:
             print(f"[DB] Inserted {inserted} new jobs")
         else:
             print("[DB] No new jobs to insert")
 
-        # ── Telegram ────────────────────────────────────────────────────
-        send_digest(new_jobs if new_jobs else [])
-
+        send_digest(kept_jobs)
         send_run_summary(
-            jobs_found=len(all_raw_jobs),
-            jobs_filtered=len(filtered_jobs),
-            jobs_new=len(new_jobs),
+            jobs_found=sum(len(fetch.jobs) for fetch in fetches if fetch.status == "ok"),
+            jobs_filtered=len(kept_jobs),
+            jobs_new=len(kept_jobs),
             jobs_stored=inserted,
             sources=source_counts,
         )
 
-        # ── Results Table ───────────────────────────────────────────────
         print()
         print_line("═")
-        print(f"  RESULTS: {len(new_jobs)} new jobs saved")
+        print(f"  RESULTS: {len(kept_jobs)} jobs from the roster")
         print_line("═")
 
-        if new_jobs:
+        if kept_jobs:
             print()
             print(
                 f"  {'#':<4} {'Company':<22} "
@@ -212,8 +119,7 @@ def main():
                 f"  {'─'*4} {'─'*22} "
                 f"{'─'*24} {'─'*15} {'─'*8}"
             )
-
-            for i, job in enumerate(new_jobs[:20], 1):
+            for i, job in enumerate(kept_jobs[:20], 1):
                 print(
                     f"  {i:<4} "
                     f"{job['company'][:20]:<22} "
@@ -221,15 +127,11 @@ def main():
                     f"{job['job_source'][:13]:<15} "
                     f"{job['remote']}"
                 )
-
-            if len(new_jobs) > 20:
-                print(f"  ... and {len(new_jobs) - 20} more")
-
+            if len(kept_jobs) > 20:
+                print(f"  ... and {len(kept_jobs) - 20} more")
             print()
 
-        # ── DB Totals ───────────────────────────────────────────────────
         stats = db.get_stats()
-
         print_line()
         print(
             f"  DB totals: "
@@ -241,25 +143,21 @@ def main():
 
     except Exception as e:
         errors = str(e)
-
         print(f"\n[ERROR] {e}")
-
         send_error_alert(str(e))
-
         import traceback
         traceback.print_exc()
-
         raise
 
     finally:
         db.finish_scrape_run(
             run_id=run_id,
-            jobs_found=len(all_raw_jobs),
-            jobs_new=len(new_jobs),
+            jobs_found=len(kept_jobs),
+            jobs_new=inserted,
             errors=errors,
         )
 
-    return new_jobs
+    return kept_jobs
 
 
 if __name__ == "__main__":
