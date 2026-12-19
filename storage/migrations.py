@@ -1,7 +1,7 @@
 # storage/migrations.py
 #
 # PURPOSE:
-#   Applies storage/schema.sql to an empty database. That file is the Day 2
+#   Applies storage/schema.sql to an empty database. That file is the
 #   fresh-install head, not an upgrade from older shapes.
 #   Safe to re-run on a database this file already built — statements use
 #   IF NOT EXISTS / OR REPLACE. It does not reconcile a legacy opportunities

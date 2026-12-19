@@ -47,6 +47,9 @@ def run_step(name: str, *cmd_args) -> bool:
 
 
 def run_full_pipeline():
+    from pipeline.legacy import refuse_legacy
+
+    refuse_legacy("scheduler.py")
     log("=" * 55)
     log("DevSignal Pipeline Starting")
     log("=" * 55)
@@ -69,6 +72,9 @@ def run_full_pipeline():
 
 
 def main():
+    from pipeline.legacy import refuse_legacy
+
+    refuse_legacy("scheduler.py")
     log("DevSignal Scheduler started")
     log("Pipeline will run every 12 hours")
     log("First run starting immediately...")
