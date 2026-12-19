@@ -64,6 +64,26 @@ CREATE TABLE IF NOT EXISTS jobs (
                             ),
 
     score_breakdown     JSONB,
+    score_method        TEXT
+                            CHECK (
+                                score_method IS NULL
+                                OR score_method IN (
+                                    'heuristic',
+                                    'model',
+                                    'invalid_output',
+                                    'provider_error'
+                                )
+                            ),
+    score_model         TEXT,
+    score_rules_version TEXT,
+    score_input_hash    TEXT,
+    score_explanation   TEXT,
+    draft_text          TEXT,
+    draft_status        TEXT
+                            CHECK (
+                                draft_status IS NULL
+                                OR draft_status IN ('absent', 'reviewable')
+                            ),
     outreach_message    TEXT            NOT NULL DEFAULT '',
 
     applied             BOOLEAN         NOT NULL DEFAULT FALSE,

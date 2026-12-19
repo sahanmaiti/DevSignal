@@ -24,7 +24,9 @@ TELEGRAM_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "")
 # ─────────────────────────────────────────────────────────────────────────────
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL   = "llama-3.1-8b-instant"
+# Optional. The pilot scorer stays on the heuristic unless this is set to a
+# current model id. llama-3.1-8b-instant is retired and is not a default.
+GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip()
 
 HIGH_SCORE_ALERT_THRESHOLD = 55
 OUTREACH_MIN_SCORE         = 45

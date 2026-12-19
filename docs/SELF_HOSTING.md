@@ -12,11 +12,11 @@ Use a dedicated account and protect the working directory, backups and logs. Kee
 | `REDIS_URL` | Private Redis for the API statistics cache. The pilot pipeline command does not use the queue. Keep the default database 0 for the local example. |
 | `PIPELINE_API_KEY`, `JWT_SECRET` | Generate two independent secrets. Both are mandatory at import. Production refuses either secret when it is shorter than 32 characters or is a known CI fixture. The pipeline key is the operator credential. Create a phone client with `python -m api.provision`. Rotate any key that appeared in source or logs and restart every process. |
 | `APP_ENV`, `ALLOWED_ORIGINS`, `JWT_EXPIRE_MINUTES` | Use production mode on a persistent host. List exact browser origins separated by commas when needed. Access tokens default to 60 minutes. CORS only controls browsers. |
-| `GROQ_API_KEY` | Required to score live listings. Verify the configured model and quota before scheduling. |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Optional. Both are required before a model call. With either missing, the pilot run keeps the heuristic and makes no Groq request. `llama-3.1-8b-instant` is refused. |
 | `SERPER_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` | Enable additional search sources. Configure both Adzuna fields together. |
 | `YC_ALGOLIA_API_KEY` | Optional authorized search key for the YC Algolia index. Without it the adapter uses only its primary API. Check the provider's terms and key scope. |
 | `HUNTER_API_KEY`, `SERPER_API_KEY` | Optional contact discovery and search. Review contact handling and retention first. |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional notifications. Use a private destination and verify its membership. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional. `--notify` sends one digest when both are set. Otherwise the outbox stays suppressed. Use a private chat. |
 
 ## Run work deliberately
 
@@ -26,9 +26,9 @@ From the repository root, activate `venv`. The pilot command is:
 python -m pipeline run --fixture --no-notify
 ```
 
-It loads the checked-in fixtures, records one run, and does not call a provider or Telegram. `--no-notify` is required. Without `--fixture`, the roster stays offline until a source `live` flag is turned on in [the source notes](SOURCE_ROSTER.md). See [the pipeline command](PIPELINE.md) for slots, resume, and result classes.
+It loads the checked-in fixtures, ranks them with the heuristic, records one run, and does not call Groq or Telegram. Pass `--notify` only when a private bot token and chat id are set. Without `--fixture`, the roster stays offline until a source `live` flag is turned on in [the source notes](SOURCE_ROSTER.md). See [the pipeline command](PIPELINE.md) for slots, resume, scoring, and delivery.
 
-`run_scraper.py`, `scheduler.py`, `run_pipeline.sh`, the ARQ worker, and `api/pipeline_server.py` are standby. They exit unless `DEVSIGNAL_LEGACY_PIPELINE=1`. Do not run them beside the pilot command, and do not activate the n8n workflow. Redis remains for the statistics cache. `POST /run-pipeline` does not start work.
+`run_scraper.py`, `run_scorer.py`, `scheduler.py`, `run_pipeline.sh`, the ARQ worker, and `api/pipeline_server.py` are standby. They exit unless `DEVSIGNAL_LEGACY_PIPELINE=1`. Do not run them beside the pilot command, and do not activate the n8n workflow. Redis remains for the statistics cache. `POST /run-pipeline` does not start work.
 
 The optional [n8n export](../n8n/workflows/main_pipeline.json) stays inactive. Review every node before any future activation. A private rollback can set `DEVSIGNAL_LEGACY_PIPELINE=1` on one host that is not serving the API.
 

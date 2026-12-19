@@ -1,0 +1,67 @@
+{
+  "rows": {
+    "missing": {
+      "id": 1,
+      "draft_text": "",
+      "draft_status": null,
+      "outreach_message": "",
+      "recruiter_name": "",
+      "email": "",
+      "linkedin_profile": ""
+    },
+    "reviewable": {
+      "id": 2,
+      "draft_text": "Review before sending.\n\nIOS Intern at Acme\nListing: https://example.com/jobs/2",
+      "draft_status": "reviewable",
+      "outreach_message": "Strong remote iOS role",
+      "recruiter_name": "",
+      "email": "",
+      "linkedin_profile": ""
+    },
+    "legacy_text": {
+      "id": 3,
+      "draft_text": "",
+      "draft_status": null,
+      "outreach_message": "Example draft",
+      "recruiter_name": "",
+      "email": "",
+      "linkedin_profile": ""
+    },
+    "withheld_contact": {
+      "id": 4,
+      "draft_text": "",
+      "draft_status": null,
+      "outreach_message": "",
+      "recruiter_name": "Ada",
+      "email": "ada@example.com",
+      "linkedin_profile": "https://linkedin.example/ada"
+    }
+  },
+  "reviewable": {
+    "job_id": "2",
+    "message": "Review before sending.\n\nIOS Intern at Acme\nListing: https://example.com/jobs/2",
+    "draft_status": "reviewable",
+    "contacts": "absent",
+    "recruiter_name": null,
+    "recruiter_email": null,
+    "linkedin_url": null
+  },
+  "legacy_text": {
+    "job_id": "3",
+    "message": null,
+    "draft_status": "withheld",
+    "contacts": "absent",
+    "recruiter_name": null,
+    "recruiter_email": null,
+    "linkedin_url": null
+  },
+  "withheld_contact": {
+    "job_id": "4",
+    "message": null,
+    "draft_status": "withheld",
+    "contacts": "withheld",
+    "recruiter_name": null,
+    "recruiter_email": null,
+    "linkedin_url": null
+  }
+}

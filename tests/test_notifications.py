@@ -10,8 +10,14 @@
 
 import sys
 import os
+from datetime import datetime, timedelta, timezone
+
+import requests
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from notifications.delivery import SendResult, post_telegram
+from notifications.digest import format_pilot_digest
 from notifications.telegram_bot import TelegramBot
 
 # Create a bot instance without caring about credentials
@@ -139,6 +145,71 @@ def test_run_summary_basic():
     )
     assert "70" in msg
     assert "44" in msg
+
+def test_pilot_digest_escapes_limits_and_drops_private_fields():
+    leaked = format_pilot_digest([{
+        "id": 1,
+        "company": "A&B <Labs>",
+        "role": "iOS Intern",
+        "source": "RemoteOK",
+        "url": "https://example.com/jobs/1",
+        "score": 70,
+        "email": "person@example.com",
+        "draft_text": "Review before sending.",
+    }])
+    assert "A&amp;B &lt;Labs&gt;" in leaked
+    assert "A&B <Labs>" not in leaked
+    assert "person@example.com" not in leaked
+    assert "Review before sending" not in leaked
+    assert "https://example.com/jobs/1" in leaked
+    blocked = format_pilot_digest([{
+        "id": 2,
+        "company": "Acme",
+        "role": "iOS Intern",
+        "source": "RemoteOK",
+        "url": "javascript:alert(1)",
+        "score": 10,
+    }])
+    assert "javascript" not in blocked
+    long_listing = [{
+        "id": index,
+        "company": "C" * 1000,
+        "role": "R" * 1000,
+        "source": "RemoteOK",
+        "url": "https://example.com/" + ("a" * 400),
+        "score": 100 - index,
+    } for index in range(6)]
+    text = format_pilot_digest(long_listing)
+    assert len(text) <= 4096
+    assert text.count("1000/100") == 0
+    assert "95/100" not in text or text.count("/100") <= 5
+
+
+def test_pilot_transport_classifies_without_logging_secrets(capsys):
+    def explode(url, json, timeout):
+        raise requests.Timeout(url)
+
+    result = post_telegram("hello", token="SECRETTOKEN", chat_id="998877", post=explode)
+    assert result.kind == "ambiguous"
+    assert result.reason == "timeout"
+    captured = capsys.readouterr()
+    assert "SECRETTOKEN" not in captured.out + captured.err
+    assert "998877" not in captured.out + captured.err
+
+    class Response:
+        status_code = 429
+
+        def json(self):
+            return {"ok": False, "parameters": {"retry_after": 2}}
+
+    limited = post_telegram(
+        "hello",
+        token="SECRETTOKEN",
+        chat_id="998877",
+        post=lambda url, json, timeout: Response(),
+    )
+    assert limited == SendResult("retryable", retry_after=2, reason="rate_limited")
+
 
 def test_run_summary_with_sources():
     msg = bot._format_run_summary(

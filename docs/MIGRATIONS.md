@@ -2,7 +2,7 @@
 
 PostgreSQL 16 is the supported major. `pgcrypto` must be allowed. Migration commands refuse any database whose name is not `devsignal_test` or `devsignal_mig_*`, so the Compose database `devsignal` is not an Alembic target. Copy data into a rehearsal database before upgrading it. Hosted cutover stays blocked: the legacy path below is a synthetic fixture, not a production clone.
 
-`storage/schema.sql` is the fresh-install head (file SHA-256 `07de0b30665874f23f74a26c46424aa27f7df728d3d67281bfe35148fee5afda`). Compose mounts it into the initialization directory, and PostgreSQL runs it once on an empty data volume. A database built from that file is already at head. Do not run `alembic upgrade head` against it.
+`storage/schema.sql` is the fresh-install head (file SHA-256 `2fece5e962eece06eda73ef96e966ae04b3f1579834c3890f7566963b1efcd91`). Compose mounts it into the initialization directory, and PostgreSQL runs it once on an empty data volume. A database built from that file is already at head. Do not run `alembic upgrade head` against it.
 
 ```sh
 psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -f storage/schema.sql
@@ -13,7 +13,7 @@ psql -X "$DATABASE_URL" -c '\dt'
 
 ## Supported upgrades
 
-Alembic is pinned (`alembic==1.20.1`, `Mako==1.3.12`). Revisions are raw SQL. There is one head, `d2b4_pipeline_runs`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
+Alembic is pinned (`alembic==1.20.1`, `Mako==1.3.12`). Revisions are raw SQL. There is one head, `d2b5_score_draft`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
 
 | Start | What to run |
 |---|---|
@@ -25,10 +25,10 @@ Alembic is pinned (`alembic==1.20.1`, `Mako==1.3.12`). Revisions are raw SQL. Th
 
 The legacy fixture keeps job id 42 and application `11111111-1111-1111-1111-111111111111`. It does not describe a live Supabase database. Do not infer owners for `applications.user_id IS NULL`. Those rows stay in `application_ownership_quarantine` until `storage.ownership.apply_owner_map` is given an explicit id map. Personal rows still mirror `jobs.applied`. Rows with a `user_id` do not.
 
-`jobs.listing_status` is `active` or `expired`. Expiry does not delete jobs, so application history stays. `insert_jobs` still uses `ON CONFLICT (job_hash) DO NOTHING`. Source replay uses `upsert_source_batch` and `expire_absent`. `pipeline_runs` is one row per pipeline and UTC slot. A suppressed `notification_outbox` row is not a delivery.
+`jobs.listing_status` is `active` or `expired`. Expiry does not delete jobs, so application history stays. `insert_jobs` still uses `ON CONFLICT (job_hash) DO NOTHING`. Source replay uses `upsert_source_batch` and `expire_absent`. `pipeline_runs` is one row per pipeline and UTC slot. `jobs.score_method` is `heuristic`, `model`, `invalid_output`, or `provider_error`. `draft_status` is `absent` or `reviewable`. A suppressed `notification_outbox` row is not a delivery. A `configured` destination can move through `held`, `sending`, `sent`, `ambiguous`, and `failed`.
 
 ## Existing data
 
 Back up and [test a restore](SELF_HOSTING.md#operate-and-recover) first. `pg_dump -Fc` and `pg_restore --exit-on-error --no-owner --no-privileges` into a second empty database is the rollback. Downgrade of the baseline revision refuses while application tables have rows. The v2/v3 scripts are historical and are not an upgrade path.
 
-For schema PRs, add a revision on top of `d2b4_pipeline_runs`, keep `storage/schema.sql` matched to `upgrade head` from empty, and compare both catalogs on disposable PostgreSQL 16. Track outstanding work in the [roadmap](../ROADMAP.md).
+For schema PRs, add a revision on top of `d2b5_score_draft`, keep `storage/schema.sql` matched to `upgrade head` from empty, and compare both catalogs on disposable PostgreSQL 16. Track outstanding work in the [roadmap](../ROADMAP.md).

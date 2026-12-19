@@ -16,6 +16,7 @@ from threading import Barrier
 import pytest
 import requests
 
+from notifications.delivery import CONFIGURED_DESTINATION, SendResult, deliver
 from pipeline.cli import main
 from pipeline.fixtures import fixture_fetcher
 from pipeline.runner import (
@@ -489,6 +490,7 @@ def test_fixture_command_is_deterministic(store, capsys):
     assert first["slot"] == "2026-01-01T00:00:00Z"
     assert first["notify"] is False
     assert first["outbox"]["state"] == "suppressed"
+    assert first["scores"]["requests"] == 0
     ids = _job_ids(store)
     assert ids
     code = main(["run", "--fixture", "--no-notify"], runner=runner)
@@ -504,17 +506,19 @@ def test_fixture_command_is_deterministic(store, capsys):
 def test_command_refuses_to_send_and_legacy_entry_points_stay_idle():
     code = main(["run"])
     assert code == 2
+    assert main(["run", "--notify", "--no-notify"]) == 2
     env = os.environ.copy()
     env.pop("DEVSIGNAL_LEGACY_PIPELINE", None)
     root = Path(ROOT)
     commands = [
         [sys.executable, "-m", "pipeline", "run"],
         [sys.executable, "run_scraper.py"],
+        [sys.executable, "run_scorer.py"],
         [sys.executable, "scheduler.py"],
         [sys.executable, "api/pipeline_server.py"],
         ["bash", "run_pipeline.sh"],
     ]
-    expected = [2, 64, 64, 64, 64]
+    expected = [2, 64, 64, 64, 64, 64]
     for command, status in zip(commands, expected):
         completed = subprocess.run(
             command,
@@ -565,6 +569,185 @@ def test_pipeline_package_does_not_import_parked_work():
         text = path.read_text()
         for name in banned:
             assert name not in text, f"{path.name} mentions {name}"
+
+
+def _notify_runner(store, transport, clock, **kwargs):
+    return Runner(
+        store,
+        fixture_fetcher("ok"),
+        clock=clock,
+        owner="notify",
+        notify=True,
+        notify_ready=lambda: True,
+        sender=transport,
+        sleeper=kwargs.get("sleeper") or (lambda seconds: None),
+        **{key: value for key, value in kwargs.items() if key != "sleeper"},
+    )
+
+
+def test_notify_sends_one_digest_and_keeps_the_draft_out_of_it(store):
+    calls = []
+
+    def transport(text):
+        calls.append(text)
+        return SendResult("sent", message_id="42")
+
+    slot = datetime(2026, 7, 2, tzinfo=UTC)
+    runner = _notify_runner(store, transport, Clock(slot))
+    code, summary = runner.execute(pipeline="pilot", slot=slot, mode="fixture", resume=False)
+    assert code == 0
+    assert summary["outbox"]["state"] == "sent"
+    assert summary["outbox"]["destination"] == "configured"
+    assert summary["delivery"]["state"] == "sent"
+    assert len(calls) == 1
+    assert "Review before sending" not in calls[0]
+    assert "@" not in calls[0]
+    with store.db.get_conn() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT draft_text, email, draft_status, outreach_message, score_explanation
+                FROM jobs
+                """
+            )
+            rows = cursor.fetchall()
+    assert any(
+        status == "reviewable" and "Review before sending" in (text or "")
+        for text, email, status, outreach, explanation in rows
+    )
+    assert all(not email and not outreach for text, email, status, outreach, explanation in rows)
+    assert all(
+        explanation and explanation != text
+        for text, email, status, outreach, explanation in rows
+        if status == "reviewable"
+    )
+    code, again = runner.execute(pipeline="pilot", slot=slot, mode="fixture", resume=True)
+    assert code == 0
+    assert again["claim"] == "skipped"
+    assert len(calls) == 1
+    assert _count(store, "notification_outbox") == 1
+    again_delivery = deliver(
+        store,
+        pipeline="pilot",
+        slot=slot,
+        destination=CONFIGURED_DESTINATION,
+        text="again",
+        transport=transport,
+        clock=Clock(slot),
+        sleeper=lambda seconds: None,
+        deadline=slot + timedelta(seconds=30),
+    )
+    assert again_delivery["state"] == "sent"
+    assert len(calls) == 1
+
+
+def test_notify_retries_a_rate_limit_inside_the_window(store):
+    calls = []
+    clock = Clock(datetime(2026, 7, 3, tzinfo=UTC))
+    replies = [
+        SendResult("retryable", retry_after=1, reason="rate_limited"),
+        SendResult("sent", message_id="7"),
+    ]
+
+    def transport(text):
+        calls.append(text)
+        return replies.pop(0)
+
+    def sleeper(seconds):
+        clock.advance(seconds)
+
+    slot = datetime(2026, 7, 3, tzinfo=UTC)
+    code, summary = _notify_runner(store, transport, clock, sleeper=sleeper).execute(
+        pipeline="pilot", slot=slot, mode="fixture", resume=False
+    )
+    assert code == 0
+    assert len(calls) == 2
+    assert summary["outbox"]["state"] == "sent"
+    assert _count(store, "notification_outbox") == 1
+
+
+def test_timeout_is_ambiguous_and_a_later_send_does_not_post(store):
+    calls = []
+
+    def transport(text):
+        calls.append(text)
+        return SendResult("ambiguous", reason="timeout")
+
+    slot = datetime(2026, 7, 4, tzinfo=UTC)
+    code, summary = _notify_runner(store, transport, Clock(slot)).execute(
+        pipeline="pilot", slot=slot, mode="fixture", resume=False
+    )
+    assert code == 0
+    assert summary["delivery"] == {"reason": "timeout", "state": "ambiguous"}
+    assert len(calls) == 1
+    second = deliver(
+        store,
+        pipeline="pilot",
+        slot=slot,
+        destination=CONFIGURED_DESTINATION,
+        text="retry",
+        transport=transport,
+        clock=Clock(slot),
+        sleeper=lambda seconds: None,
+        deadline=slot + timedelta(seconds=30),
+    )
+    assert second["state"] == "ambiguous"
+    assert len(calls) == 1
+
+
+def test_a_sending_row_is_reconciled_without_a_post(store):
+    calls = []
+    slot = datetime(2026, 7, 5, tzinfo=UTC)
+    with store.db.get_conn() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO notification_outbox (
+                    pipeline, slot, channel, destination, kind, state, payload
+                )
+                VALUES ('pilot', %s, 'telegram', 'configured', 'digest', 'sending', '{}')
+                """,
+                (slot,),
+            )
+
+    outcome = deliver(
+        store,
+        pipeline="pilot",
+        slot=slot,
+        destination=CONFIGURED_DESTINATION,
+        text="late",
+        transport=lambda text: calls.append(text),
+        clock=Clock(slot),
+        sleeper=lambda seconds: None,
+        deadline=slot + timedelta(seconds=30),
+    )
+    assert outcome["state"] == "ambiguous"
+    assert outcome["reason"] == "reconcile"
+    assert calls == []
+
+
+def test_notify_without_a_destination_stays_suppressed(store):
+    calls = []
+    slot = datetime(2026, 7, 6, tzinfo=UTC)
+    runner = Runner(
+        store,
+        fixture_fetcher("ok"),
+        clock=Clock(slot),
+        owner="quiet",
+        notify=True,
+        notify_ready=lambda: False,
+        sender=lambda text: calls.append(text),
+    )
+    code, summary = runner.execute(pipeline="pilot", slot=slot, mode="fixture", resume=False)
+    assert code == 0
+    assert calls == []
+    assert summary["outbox"] == {
+        "channel": "telegram",
+        "destination": "none",
+        "kind": "digest",
+        "state": "suppressed",
+    }
+    assert summary["delivery"]["reason"] == "not_configured"
 
 
 def test_fixture_slot_constant_is_the_repeated_command_slot():
