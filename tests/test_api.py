@@ -349,30 +349,49 @@ def _user_id(connection, email: str) -> str:
         return cursor.fetchone()[0]
 
 
-def test_operator_pipeline_is_rejected_for_clients(database, monkeypatch):
-    async def redis_down():
-        raise ConnectionError("redis down")
+def test_operator_pipeline_does_not_execute(database, monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("subprocess")
 
-    monkeypatch.setattr("api.main.get_arq_pool", redis_down)
-    original = Path.exists
-
-    def exists(self):
-        if self.name == "run_pipeline.sh":
-            return False
-        return original(self)
-
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr("subprocess.Popen", explode)
     with TestClient(app) as client:
         denied = client.post("/run-pipeline", headers={"X-API-Key": _client_key()})
         assert denied.status_code == 403
         operator = client.post("/run-pipeline", headers={"X-API-Key": PIPELINE_API_KEY})
-        assert operator.status_code == 404
-        assert operator.json()["detail"] == "Pipeline script not found"
-        status = client.get(
+        assert operator.status_code == 410
+        assert operator.json()["detail"] == "Pipeline execution is not available on this service."
+        missing = client.get(
             "/pipeline/status/pipeline_singleton",
             headers={"X-API-Key": PIPELINE_API_KEY},
         )
-        assert status.status_code == 503
+        assert missing.status_code == 200
+        assert missing.json() == {"job_id": "pipeline_singleton", "status": "not_found"}
+        with database.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO pipeline_runs (
+                    pipeline, slot, mode, status, fencing_token,
+                    lease_expires_at, owner, attempt, summary
+                )
+                VALUES (
+                    'pilot', '2026-01-01T00:00:00Z', 'fixture', 'succeeded', 1,
+                    NOW() + INTERVAL '2 minutes', 'test', 1, %s::jsonb
+                )
+                RETURNING id::text
+                """,
+                (json.dumps({"result": "succeeded"}),),
+            )
+            run_id = cursor.fetchone()[0]
+        found = client.get(
+            f"/pipeline/status/{run_id}",
+            headers={"X-API-Key": PIPELINE_API_KEY},
+        )
+        assert found.status_code == 200
+        body = found.json()
+        assert body == {"job_id": run_id, "status": "succeeded", "result": "succeeded"}
+        assert "stdout" not in body
+        assert "stderr" not in body
+        assert "error" not in body
 
 
 def test_catalog_contract(database, monkeypatch):

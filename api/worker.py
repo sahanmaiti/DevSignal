@@ -22,15 +22,12 @@ PIPELINE_SCRIPT = PROJECT_ROOT / "run_pipeline.sh"
 
 
 async def run_pipeline(ctx: dict[str, Any]) -> dict:
-    """
-    Runs the full DevSignal pipeline (scrape → score → enrich → notify).
+    """Standby shell runner. The API does not enqueue this task."""
+    from pipeline.legacy import standby_result
 
-    ARQ serialises this task: only one instance can run at a time thanks to
-    the unique job_id supplied by the enqueue call in api/main.py.
-
-    Returns a dict that ARQ stores in Redis under the job_id — accessible
-    via the GET /pipeline/status/{job_id} endpoint.
-    """
+    blocked = standby_result()
+    if blocked is not None:
+        return blocked
     print(f"[worker] run_pipeline started (job_id={ctx['job_id']})")
 
     if not PIPELINE_SCRIPT.exists():
@@ -89,7 +86,12 @@ async def run_pipeline(ctx: dict[str, Any]) -> dict:
 
 
 async def run_scorer_only(ctx: dict[str, Any]) -> dict:
-    """Runs just the AI scoring step — useful for re-scoring without re-scraping."""
+    """Standby scoring task. It does not start unless the legacy switch is set."""
+    from pipeline.legacy import standby_result
+
+    blocked = standby_result()
+    if blocked is not None:
+        return blocked
     python_bin = PROJECT_ROOT / "venv" / "bin" / "python"
     if not python_bin.exists():
         python_bin = sys.executable

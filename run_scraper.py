@@ -9,14 +9,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from processors.source_batch import load_source_fetches
 from scrapers.roster import pilot_specs
 
-from storage.db_client import db
-
-from notifications.telegram_bot import (
-    send_digest,
-    send_run_summary,
-    send_error_alert,
-)
-
 
 def print_line(char="─", width=65):
     print(char * width)
@@ -46,6 +38,16 @@ def collect_pilot():
 
 
 def main():
+    from pipeline.legacy import refuse_legacy
+
+    refuse_legacy("run_scraper.py")
+    from notifications.telegram_bot import (
+        send_digest,
+        send_error_alert,
+        send_run_summary,
+    )
+    from storage.db_client import db
+
     print()
     print_line("═")
     print("  DevSignal — Pilot discovery")

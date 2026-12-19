@@ -33,14 +33,15 @@ from api.auth import (
     require_operator,
     require_user,
 )
-from api.worker import get_arq_pool
 from storage.async_db import async_db
 from storage.db_client import PoolTimeout, db_client
+from storage.pipeline_store import PipelineStore
 from config.settings import APP_ENV, ALLOWED_ORIGINS
 
 from storage.cache import cache
 
 logger = logging.getLogger(__name__)
+pipeline_store = PipelineStore(db_client)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -54,24 +55,13 @@ limiter = Limiter(key_func=get_remote_address)
 # LIFESPAN
 # ─────────────────────────────────────────────────────────────────────────────
 
-_arq_pool = None
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _arq_pool
     try:
         await asyncio.to_thread(db_client.ping)
         print("[API] Database pool ready")
     except Exception:
         print("[API] WARNING: database is not ready. /ready will report unavailable.")
-    try:
-        _arq_pool = await get_arq_pool()
-        print("[API] ARQ Redis pool ready")
-    except Exception:
-        _arq_pool = None
-        print("[API] WARNING: could not connect to Redis.")
-        print("[API] /run-pipeline will use legacy subprocess fallback.")
     try:
         yield
     finally:
@@ -81,9 +71,6 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(db_client.close)
             except Exception:
                 print("[API] WARNING: database pool close failed.")
-        if _arq_pool:
-            await _arq_pool.close()
-            _arq_pool = None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -708,103 +695,19 @@ async def register_device(request: Request, body: DeviceRegistrationRequest):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @app.post("/run-pipeline", tags=["pipeline"])
-@limiter.limit("3/minute")   
+@limiter.limit("3/minute")
 async def run_pipeline(request: Request, _: None = Depends(require_operator)):
-    global _arq_pool
-
-    # A run can change every client's funnel. Drop the per-user stats keys.
-    await cache.delete_pattern("stats:user:*")
-
-    if _arq_pool is not None:
-        try:
-            job = await _arq_pool.enqueue_job(
-                "run_pipeline",
-                _job_id="pipeline_singleton",
-            )
-            if job is None:
-                # enqueue_job returns None when arq:job: or arq:result: key
-                # already exists.  Distinguish "genuinely running" from
-                # "stale result from a previous completed run".
-                from arq.jobs import Job as ArqJob, JobStatus
-
-                prev = ArqJob(job_id="pipeline_singleton", redis=_arq_pool)
-                prev_status = await prev.status()
-
-                if prev_status in (JobStatus.queued, JobStatus.in_progress, JobStatus.deferred):
-                    return {
-                        "status":  "already_running",
-                        "job_id":  "pipeline_singleton",
-                        "message": "A pipeline run is already in progress.",
-                    }
-
-                # Previous run finished (complete / not_found) — clear the
-                # stale result so we can re-enqueue.
-                await _arq_pool.delete(b"arq:result:pipeline_singleton")
-
-                job = await _arq_pool.enqueue_job(
-                    "run_pipeline",
-                    _job_id="pipeline_singleton",
-                )
-                if job is None:
-                    # Race: another request enqueued between our delete and
-                    # re-enqueue.  Safe to report already_running.
-                    return {
-                        "status":  "already_running",
-                        "job_id":  "pipeline_singleton",
-                        "message": "A pipeline run is already in progress.",
-                    }
-
-            return {
-                "status":  "queued",
-                "job_id":  job.job_id,
-                "message": "Pipeline enqueued.",
-            }
-        except Exception as exc:
-            print(f"[API] ARQ enqueue failed: {exc} — falling back to Popen")
-
-    import subprocess
-    from pathlib import Path
-
-    script_path = Path(__file__).parent.parent / "run_pipeline.sh"
-    if not script_path.exists():
-        raise HTTPException(status_code=404, detail="Pipeline script not found")
-
-    try:
-        proc = subprocess.Popen(
-            ["bash", str(script_path)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        return {
-            "status":  "started",
-            "pid":     proc.pid,
-            "message": "Pipeline started (legacy mode).",
-        }
-    except Exception:
-        logger.exception("Failed to start pipeline")
-        raise HTTPException(status_code=500, detail="Failed to start pipeline.")
+    """Operator boundary only. This service does not start a run."""
+    raise HTTPException(
+        status_code=410,
+        detail="Pipeline execution is not available on this service.",
+    )
 
 
 @app.get("/pipeline/status/{job_id}", tags=["pipeline"])
 async def pipeline_status(job_id: str, _: None = Depends(require_operator)):
-    global _arq_pool
-    if _arq_pool is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Redis is not available. Pipeline status tracking is disabled.",
-        )
-
-    try:
-        from arq.jobs import Job, JobStatus
-
-        job     = Job(job_id=job_id, redis=_arq_pool)
-        jstatus = await job.status()
-
-        if jstatus == JobStatus.not_found:
-            return {"job_id": job_id, "status": "not_found"}
-
-        result = await job.result(timeout=0)
-        return {"job_id": job_id, "status": jstatus.value, "result": result}
-    except Exception:
-        logger.exception("Pipeline status failed")
-        return {"job_id": job_id, "status": "unknown", "error": "Status unavailable."}
+    """Sanitized run status from PostgreSQL. Unknown ids are not_found."""
+    row = await asyncio.to_thread(pipeline_store.read_status, job_id)
+    if row is None:
+        return {"job_id": job_id, "status": "not_found"}
+    return {"job_id": job_id, "status": row["status"], "result": row["result"]}

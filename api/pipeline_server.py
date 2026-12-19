@@ -83,6 +83,15 @@ def run_script(script_path: str, args: list = None) -> dict:
     the script completes. For very long runs this is fine because
     n8n waits with a configurable timeout.
     """
+    from pipeline.legacy import LEGACY_MESSAGE, legacy_enabled
+
+    if not legacy_enabled():
+        return {
+            "exit_code": 64,
+            "stdout": "",
+            "stderr": f"api/pipeline_server.py: {LEGACY_MESSAGE}",
+        }
+
     cmd = ["bash", str(script_path)]
     if args:
         cmd.extend(args)
@@ -225,6 +234,10 @@ def run_scorer_only(x_api_key: str | None = Header(default=None)):
 # ── Start ─────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
+
+    from pipeline.legacy import refuse_legacy
+
+    refuse_legacy("api/pipeline_server.py")
     print("=" * 50)
     print("  DevSignal Pipeline API")
     print("=" * 50)

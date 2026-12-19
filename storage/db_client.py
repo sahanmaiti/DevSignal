@@ -772,27 +772,32 @@ class DBClient:
         neither row is changed. Score, description, and application columns
         are left alone.
         """
+        if not jobs:
+            return {"inserted": [], "updated": [], "conflicts": []}
+        with self.get_conn() as conn:
+            with conn.cursor() as cursor:
+                return self.upsert_source_batch_on(cursor, jobs)
+
+    def upsert_source_batch_on(self, cursor, jobs: list) -> dict:
+        """Upsert on an open cursor so a caller can fence the same transaction."""
         inserted: list[int] = []
         updated: list[int] = []
         conflicts: list[dict] = []
         if not jobs:
             return {"inserted": inserted, "updated": updated, "conflicts": conflicts}
-
-        with self.get_conn() as conn:
-            with conn.cursor() as cursor:
-                for job in jobs:
-                    outcome, job_id = self._upsert_source_row(cursor, job)
-                    if outcome == "inserted":
-                        inserted.append(job_id)
-                    elif outcome == "updated":
-                        updated.append(job_id)
-                    else:
-                        conflicts.append(
-                            {
-                                "source_job_id": job.get("source_job_id"),
-                                "job_hash": job.get("job_hash"),
-                            }
-                        )
+        for job in jobs:
+            outcome, job_id = self._upsert_source_row(cursor, job)
+            if outcome == "inserted":
+                inserted.append(job_id)
+            elif outcome == "updated":
+                updated.append(job_id)
+            else:
+                conflicts.append(
+                    {
+                        "source_job_id": job.get("source_job_id"),
+                        "job_hash": job.get("job_hash"),
+                    }
+                )
         return {"inserted": inserted, "updated": updated, "conflicts": conflicts}
 
     def _upsert_source_row(self, cursor, job: dict) -> tuple[str, int | None]:
@@ -883,25 +888,31 @@ class DBClient:
         """
         if not refresh_ok:
             return 0
-        keys = list(seen_keys)
         with self.get_conn() as conn:
             with conn.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE jobs
-                    SET listing_status = 'expired',
-                        expired_at = NOW()
-                    WHERE job_source = %s
-                      AND listing_status = 'active'
-                      AND NOT (job_hash = ANY(%s))
-                      AND (
-                          source_job_id IS NULL
-                          OR NOT (source_job_id = ANY(%s))
-                      )
-                    """,
-                    (source, keys, keys),
-                )
-                return cursor.rowcount
+                return self.expire_absent_on(cursor, source, seen_keys, True)
+
+    def expire_absent_on(self, cursor, source: str, seen_keys, refresh_ok: bool) -> int:
+        """Expire on an open cursor. A failed refresh updates nothing."""
+        if not refresh_ok:
+            return 0
+        keys = list(seen_keys)
+        cursor.execute(
+            """
+            UPDATE jobs
+            SET listing_status = 'expired',
+                expired_at = NOW()
+            WHERE job_source = %s
+              AND listing_status = 'active'
+              AND NOT (job_hash = ANY(%s))
+              AND (
+                  source_job_id IS NULL
+                  OR NOT (source_job_id = ANY(%s))
+              )
+            """,
+            (source, keys, keys),
+        )
+        return cursor.rowcount
 
     def close(self):
         """Closes all connections in the pool. A later query opens a new pool."""

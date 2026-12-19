@@ -18,6 +18,11 @@
 
 set -e   # exit immediately if any command fails
 
+if [ "${DEVSIGNAL_LEGACY_PIPELINE:-}" != "1" ]; then
+  echo "run_pipeline.sh: Legacy pipeline is standby. Set DEVSIGNAL_LEGACY_PIPELINE=1 to run it." >&2
+  exit 64
+fi
+
 # ── Detect where we're running ────────────────────────────────────────────
 # Inside Docker container: project is at /app
 # On your Mac directly:    project is wherever this script lives
