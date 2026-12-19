@@ -1,6 +1,7 @@
 """Exercise HTTP authentication and database queries without starting a live worker."""
 
 import json
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
@@ -32,6 +33,20 @@ def database(monkeypatch):
             yield connection
         finally:
             connection.rollback()
+
+
+def test_ready_log_omits_the_database_url(monkeypatch, caplog):
+    def boom():
+        raise RuntimeError("postgresql://radar:secret-pass@db/devsignal_mig_probe")
+
+    monkeypatch.setattr("api.main.db_client.ping", boom)
+    client = TestClient(app)
+    with caplog.at_level(logging.WARNING):
+        response = client.get("/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable"}
+    assert "secret-pass" not in caplog.text
+    assert "postgresql://" not in caplog.text
 
 
 def test_public_health_and_protected_routes():

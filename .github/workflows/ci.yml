@@ -46,10 +46,20 @@ jobs:
       - run: python -m pip check
       - run: docker compose config --quiet
       - run: bash -n run_pipeline.sh
-      - run: python -m compileall -q ai api config notifications pipeline processors scrapers storage tests *.py
+      - run: python -m compileall -q ai api config deploy notifications pipeline processors scrapers storage tests *.py
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -f storage/schema.sql
       - run: python -m pytest -q -rx tests
+
+  pilot:
+    name: Pilot image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/pilot_smoke.sh
 
   ios:
     name: iOS simulator build

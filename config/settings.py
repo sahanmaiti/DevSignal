@@ -1,7 +1,10 @@
 import os
+from urllib.parse import parse_qs, urlparse
+
 from dotenv import load_dotenv
 
-load_dotenv()
+if os.getenv("PYTHON_DOTENV_DISABLED", "").strip().lower() not in {"1", "true", "yes"}:
+    load_dotenv()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # DATABASE
@@ -79,9 +82,15 @@ def _int_setting(name: str, default: int, low: int, high: int) -> int:
     return value
 
 
+# Compose pilot defaults. Production refuses these even though they are long.
+LOCAL_PILOT_PIPELINE_API_KEY = "local-pilot-pipeline-key-not-for-production"
+LOCAL_PILOT_JWT_SECRET = "local-pilot-jwt-secret-not-for-production-use"
+
 _REJECTED_PRODUCTION_SECRETS = frozenset({
     "ci-only",
     "disposable-ci-signing-key-for-tests-only",
+    LOCAL_PILOT_PIPELINE_API_KEY,
+    LOCAL_PILOT_JWT_SECRET,
 })
 
 
@@ -94,17 +103,36 @@ def enforce_production_secrets(app_env: str, secrets: dict[str, str]) -> None:
             raise RuntimeError(f"{name} is not a valid production secret.")
 
 
-PIPELINE_API_KEY: str = _required_secret("PIPELINE_API_KEY")
+def enforce_production_database_tls(app_env: str, url: str) -> None:
+    """Production must verify the database certificate. The URL is not logged."""
+    if app_env != "production":
+        return
+    modes = [item.lower() for item in parse_qs(urlparse(url).query).get("sslmode", [])]
+    if modes != ["verify-full"]:
+        raise RuntimeError("production DATABASE_URL must set sslmode=verify-full")
+
+
+# The pipeline command does not need these. The API calls require_api_secrets().
+PIPELINE_API_KEY: str = os.getenv("PIPELINE_API_KEY", "").strip()
 
 APP_ENV = os.getenv("APP_ENV", "development")   # "development" | "production"
+enforce_production_database_tls(APP_ENV, DATABASE_URL)
 
-JWT_SECRET: str = _required_secret("JWT_SECRET")
+JWT_SECRET: str = os.getenv("JWT_SECRET", "").strip()
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = _int_setting("JWT_EXPIRE_MINUTES", 60, 1, 1440)
-enforce_production_secrets(
-    APP_ENV,
-    {"PIPELINE_API_KEY": PIPELINE_API_KEY, "JWT_SECRET": JWT_SECRET},
-)
+
+
+def require_api_secrets() -> None:
+    """Fail closed before the API serves. A job process does not call this."""
+    global PIPELINE_API_KEY, JWT_SECRET
+    PIPELINE_API_KEY = _required_secret("PIPELINE_API_KEY")
+    JWT_SECRET = _required_secret("JWT_SECRET")
+    enforce_production_secrets(
+        APP_ENV,
+        {"PIPELINE_API_KEY": PIPELINE_API_KEY, "JWT_SECRET": JWT_SECRET},
+    )
+
 
 DB_POOL_MIN = _int_setting("DB_POOL_MIN", 1, 1, 10)
 DB_POOL_MAX = _int_setting("DB_POOL_MAX", 5, 1, 10)

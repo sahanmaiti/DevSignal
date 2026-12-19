@@ -1,0 +1,74 @@
+name: Deploy staging
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Staging service and job
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 30
+    steps:
+      - name: Refuse without approval
+        run: |
+          if [ "${{ vars.STAGING_APPROVED }}" != "true" ]; then
+            echo "STAGING_APPROVED is not true. Refusing to deploy."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Build one digest and deploy the service and job
+        env:
+          PILOT_PROJECT: ${{ vars.GCP_PROJECT }}
+          PILOT_REGION: ${{ vars.GCP_REGION }}
+          STAGING_APPROVED: ${{ vars.STAGING_APPROVED }}
+          PILOT_MANIFEST_DIR: ${{ runner.temp }}/staging
+        run: |
+          set -euo pipefail
+          test -n "${PILOT_PROJECT}"
+          test -n "${PILOT_REGION}"
+          test -n "${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}"
+          test -n "${{ vars.GCP_SERVICE_ACCOUNT }}"
+          host="${PILOT_REGION}-docker.pkg.dev"
+          image="${host}/${PILOT_PROJECT}/devsignal/pilot"
+          gcloud auth configure-docker "${host}" --quiet
+          docker build -t "${image}:${GITHUB_SHA}" .
+          docker push "${image}:${GITHUB_SHA}"
+          digest="$(gcloud artifacts docker images describe "${image}:${GITHUB_SHA}" --format='value(image_summary.digest)')"
+          export PILOT_IMAGE="${image}@${digest}"
+          python -m deploy.render_manifests
+          gcloud run services replace "${PILOT_MANIFEST_DIR}/service.yaml" \
+            --region "${PILOT_REGION}" \
+            --project "${PILOT_PROJECT}"
+          gcloud run services add-iam-policy-binding devsignal-api \
+            --region "${PILOT_REGION}" \
+            --project "${PILOT_PROJECT}" \
+            --member="allUsers" \
+            --role="roles/run.invoker"
+          gcloud run jobs replace "${PILOT_MANIFEST_DIR}/job.yaml" \
+            --region "${PILOT_REGION}" \
+            --project "${PILOT_PROJECT}"
+          echo "Deployed ${PILOT_IMAGE}"
+          echo "Scheduler manifest was not applied."

@@ -6,6 +6,10 @@ Usage: python -m api.provision --email person@example.com --password '...'
 import argparse
 import sys
 
+from config.settings import require_api_secrets
+
+require_api_secrets()
+
 from api.auth import provision_client
 
 

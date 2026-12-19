@@ -1,0 +1,66 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: devsignal-pipeline
+  namespace: __PILOT_PROJECT__
+spec:
+  template:
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          maxRetries: 0
+          timeoutSeconds: 300
+          serviceAccountName: job-runtime@__PILOT_PROJECT__.iam.gserviceaccount.com
+          containers:
+            - image: __PILOT_IMAGE__
+              command:
+                - python
+                - -m
+                - deploy.container
+              args:
+                - pipeline
+                - run
+                - --mode
+                - scheduled
+                - --no-notify
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              env:
+                - name: APP_ENV
+                  value: production
+                - name: DB_POOL_MIN
+                  value: "1"
+                - name: DB_POOL_MAX
+                  value: "1"
+                - name: REDIS_URL
+                  value: ""
+                - name: GROQ_API_KEY
+                  value: ""
+                - name: GROQ_MODEL
+                  value: ""
+                - name: TELEGRAM_BOT_TOKEN
+                  value: ""
+                - name: TELEGRAM_CHAT_ID
+                  value: ""
+                - name: PYTHON_DOTENV_DISABLED
+                  value: "1"
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: job-database-url
+                      key: latest
+              volumeMounts:
+                - name: database-ca
+                  mountPath: /secrets/db
+                  readOnly: true
+          volumes:
+            - name: database-ca
+              secret:
+                secretName: database-ca
+                items:
+                  - key: latest
+                    path: ca.crt

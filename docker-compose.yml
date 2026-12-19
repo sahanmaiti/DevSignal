@@ -129,7 +129,107 @@ services:
   # To find where they live: docker volume inspect devsignal_postgres_data
   # ────────────────────────────────────────────────────────────────────────
 
+  # ────────────────────────────────────────────────────────────────────────
+  # PILOT PROFILE
+  # Disposable database, API, and one-shot pipeline. Not started by
+  # `docker compose up`. See docs/SELF_HOSTING.md.
+  # ────────────────────────────────────────────────────────────────────────
+  pilot-db:
+    profiles: ["pilot"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: devsignal_mig_pilot
+      POSTGRES_USER: radar
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-radar_pass}"
+    volumes:
+      - pilot_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radar -d devsignal_mig_pilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  migrate:
+    profiles: ["pilot"]
+    image: devsignal:pilot
+    pull_policy: missing
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["python", "-m", "deploy.container", "migrate"]
+    environment: &pilot-env
+      PYTHON_DOTENV_DISABLED: "1"
+      APP_ENV: development
+      REDIS_URL: ""
+      GROQ_API_KEY: ""
+      GROQ_MODEL: ""
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      DB_POOL_MIN: "1"
+      DB_POOL_MAX: "1"
+      DATABASE_URL: postgresql://radar:${POSTGRES_PASSWORD:-radar_pass}@pilot-db:5432/devsignal_mig_pilot
+      ALEMBIC_DATABASE_URL: postgresql://radar:${POSTGRES_PASSWORD:-radar_pass}@pilot-db:5432/devsignal_mig_pilot
+    depends_on:
+      pilot-db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    profiles: ["pilot"]
+    image: devsignal:pilot
+    pull_policy: missing
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      <<: *pilot-env
+      PORT: "8000"
+      DB_POOL_MAX: "2"
+      PIPELINE_API_KEY: "${PIPELINE_API_KEY:-local-pilot-pipeline-key-not-for-production}"
+      JWT_SECRET: "${JWT_SECRET:-local-pilot-jwt-secret-not-for-production-use}"
+    depends_on:
+      pilot-db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: "no"
+
+  pipeline:
+    profiles: ["pilot"]
+    image: devsignal:pilot
+    pull_policy: missing
+    build:
+      context: .
+      dockerfile: Dockerfile
+    entrypoint: ["python", "-m", "deploy.container", "pipeline", "run"]
+    command: ["--fixture", "--no-notify"]
+    environment:
+      <<: *pilot-env
+    depends_on:
+      pilot-db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
 volumes:
   postgres_data: # Stores all PostgreSQL data files
   n8n_data: # Stores n8n workflows and credentials
   redis_data: # Stores Redis RDB snapshots
+  pilot_postgres_data: # Disposable Alembic target. Not the devsignal database.
