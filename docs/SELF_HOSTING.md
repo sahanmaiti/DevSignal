@@ -10,7 +10,7 @@ Use a dedicated account and protect the working directory, backups and logs. Kee
 | --- | --- |
 | `DATABASE_URL`, `POSTGRES_PASSWORD` | Local Compose defaults are disposable. For a persistent installation choose a random password **before first initialization**, update both settings and URL-encode the password in the URL. Changing Compose variables alone cannot rotate an existing database role. Compose and CI stay on PostgreSQL 16 with `/var/lib/postgresql/data`; a newer major needs a new data directory and a rehearsed dump/restore, not an image swap on this volume. |
 | `REDIS_URL` | Private Redis for the API statistics cache. The pilot pipeline command does not use the queue. Keep the default database 0 for the local example. |
-| `PIPELINE_API_KEY`, `JWT_SECRET` | Generate two independent secrets. Both are mandatory at import. Production refuses either secret when it is shorter than 32 characters or is a known CI fixture. The pipeline key is the operator credential. Create a phone client with `python -m api.provision`. Rotate any key that appeared in source or logs and restart every process. |
+| `PIPELINE_API_KEY`, `JWT_SECRET` | Generate two independent secrets. Both are mandatory before the API serves. The pipeline command does not read them. Production refuses either secret when it is shorter than 32 characters or is a known fixture, including the Compose pilot defaults. The pipeline key is the operator credential. Create a phone client with `python -m api.provision`. Rotate any key that appeared in source or logs and restart every process. |
 | `APP_ENV`, `ALLOWED_ORIGINS`, `JWT_EXPIRE_MINUTES` | Use production mode on a persistent host. List exact browser origins separated by commas when needed. Access tokens default to 60 minutes. CORS only controls browsers. |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional. Both are required before a model call. With either missing, the pilot run keeps the heuristic and makes no Groq request. `llama-3.1-8b-instant` is refused. |
 | `SERPER_API_KEY`, `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` | Enable additional search sources. Configure both Adzuna fields together. |
@@ -27,6 +27,16 @@ python -m pipeline run --fixture --no-notify
 ```
 
 It loads the checked-in fixtures, ranks them with the heuristic, records one run, and does not call Groq or Telegram. Pass `--notify` only when a private bot token and chat id are set. Without `--fixture`, the roster stays offline until a source `live` flag is turned on in [the source notes](SOURCE_ROSTER.md). See [the pipeline command](PIPELINE.md) for slots, resume, scoring, and delivery.
+
+## Packaged pilot
+
+The image runs the API and the pipeline as uid 10001. It does not include Playwright. The `pilot` Compose profile uses a new volume and the database `devsignal_mig_pilot`. Alembic is the only schema path for that database. The profile does not attach to the `devsignal` database or `postgres_data`.
+
+```sh
+docker compose --profile pilot run --rm pipeline --fixture --no-notify
+```
+
+That migrates the empty pilot database and runs the checked-in fixtures with notifications off. Run it again and the same outbox row stays. `docker compose --profile pilot up -d api` listens on `127.0.0.1:8000`. `GET /health` is public. `GET /jobs` without a credential is 401. Groq, Telegram, and Redis are unset. `scripts/pilot_smoke.sh` repeats this on a throwaway Compose project. Hosted staging is [STAGING.md](STAGING.md). The host `uvicorn` command in `api/start.sh` remains the local development server.
 
 `run_scraper.py`, `run_scorer.py`, `scheduler.py`, `run_pipeline.sh`, the ARQ worker, and `api/pipeline_server.py` are standby. They exit unless `DEVSIGNAL_LEGACY_PIPELINE=1`. Do not run them beside the pilot command, and do not activate the n8n workflow. Redis remains for the statistics cache. `POST /run-pipeline` does not start work.
 

@@ -24,6 +24,8 @@ class RedisCache:
     async def _get_client(self) -> aioredis.Redis | None:
         """Lazy-initialises the Redis connection."""
         if self._client is None:
+            if not REDIS_URL:
+                return None
             try:
                 self._client = aioredis.from_url(
                     REDIS_URL,
@@ -33,8 +35,8 @@ class RedisCache:
                 )
                 # Verify the connection is alive
                 await self._client.ping()
-            except Exception as e:
-                print(f"[Cache] Redis unavailable: {e} — caching disabled")
+            except Exception:
+                print("[Cache] Redis unavailable. Caching disabled.")
                 self._client = None
         return self._client
 

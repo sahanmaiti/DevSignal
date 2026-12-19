@@ -1,0 +1,12 @@
+name: projects/__PILOT_PROJECT__/locations/__PILOT_REGION__/jobs/devsignal-pipeline
+schedule: "0 0,12 * * *"
+timeZone: Etc/UTC
+state: PAUSED
+attemptDeadline: 30s
+retryConfig:
+  retryCount: 0
+httpTarget:
+  uri: https://__PILOT_REGION__-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/__PILOT_PROJECT__/jobs/devsignal-pipeline:run
+  httpMethod: POST
+  oauthToken:
+    serviceAccountEmail: scheduler-invoker@__PILOT_PROJECT__.iam.gserviceaccount.com

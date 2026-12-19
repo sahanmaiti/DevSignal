@@ -21,6 +21,10 @@ from slowapi.errors import RateLimitExceeded
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from config.settings import APP_ENV, ALLOWED_ORIGINS, require_api_secrets
+
+require_api_secrets()
+
 from api.middleware import APIKeyMiddleware
 from api.auth import (
     verify_password,
@@ -36,7 +40,6 @@ from api.auth import (
 from storage.async_db import async_db
 from storage.db_client import PoolTimeout, db_client
 from storage.pipeline_store import PipelineStore
-from config.settings import APP_ENV, ALLOWED_ORIGINS
 
 from storage.cache import cache
 
@@ -295,7 +298,7 @@ async def ready():
     try:
         await asyncio.to_thread(db_client.ping)
     except Exception:
-        logger.exception("Readiness check failed")
+        logger.warning("Readiness check failed")
         return JSONResponse(status_code=503, content={"status": "unavailable"})
     return {"status": "ready"}
 
