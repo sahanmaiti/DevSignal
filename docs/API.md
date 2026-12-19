@@ -28,7 +28,7 @@ Send JSON bodies with `Content-Type: application/json`. Use one credential per r
 | GET `/jobs` | Catalog | Filtered page of scored listings |
 | GET `/jobs/{job_id}` | Catalog | One listing by integer ID |
 | GET `/jobs/outreach` | Catalog | `ids=1,2`, 1 to 50 integers. One query. Object keyed by ID. Missing or empty results are omitted |
-| GET `/jobs/{job_id}/outreach` | Catalog | Draft and recruiter fields |
+| GET `/jobs/{job_id}/outreach` | Catalog | Reviewable draft. Contact fields are null |
 | POST `/jobs/{job_id}/apply` | Client | Send `{"stage":"applied"}`. Upserts that client's row and returns its application ID. The operator key is 403 |
 | GET `/applications` | Client | That client's applications. Rows with no owner are omitted |
 | PATCH `/applications/{application_id}` | Client | UUID path. Supply `stage`, `notes` or both. Another client's id is 404 |
@@ -39,6 +39,8 @@ Send JSON bodies with `Content-Type: application/json`. Use one credential per r
 Create the first client with `python -m api.provision --email person@example.com --password '...'`. The command prints the `ds_` key once. There is no public signup.
 
 Application stages are `applied`, `waiting`, `replied`, `interview`, `offer` and `rejected`. Notes are limited to 4000 characters. Treat outreach, application notes and pipeline output as sensitive. Each client sees the shared catalog and only its own tracker. NULL-owner applications stay hidden. The operator key must not be placed in the phone.
+
+`message` is `draft_text` only when `draft_status` is `reviewable`. A non-empty legacy `outreach_message`, or any stored recruiter name, email, or LinkedIn URL, returns `message` null and `draft_status` `withheld`. `contacts` is `withheld` when a contact was stored and `absent` otherwise. `recruiter_name`, `recruiter_email`, and `linkedin_url` are always null. The batch omits a row with no draft, legacy text, or contact. The single route returns `draft_status` `absent` for that row. The score explanation stays on the job payload and is not the draft.
 
 ## Read a page
 

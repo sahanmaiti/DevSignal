@@ -197,19 +197,45 @@ def text_or_empty(value) -> str:
 
 
 def outreach_payload(job: dict) -> dict | None:
-    message = text_or_empty(job.get("outreach_message"))
-    recruiter = text_or_empty(job.get("recruiter_name"))
-    email = text_or_empty(job.get("email"))
-    linkedin = text_or_empty(job.get("linkedin_profile"))
-    if not any((message, recruiter, email, linkedin)):
+    """Return a reviewable draft, or withhold legacy text and stored contacts."""
+    draft_text = text_or_empty(job.get("draft_text"))
+    reviewable = job.get("draft_status") == "reviewable" and bool(draft_text)
+    legacy = text_or_empty(job.get("outreach_message"))
+    contacts_present = any(
+        text_or_empty(job.get(key))
+        for key in ("recruiter_name", "email", "linkedin_profile")
+    )
+    if reviewable:
+        status = "reviewable"
+        message = draft_text
+    elif legacy or contacts_present:
+        status = "withheld"
+        message = None
+    else:
         return None
-    job_id = job.get("id")
     return {
-        "job_id":          str(job_id),
-        "message":         message or None,
-        "recruiter_name":  recruiter or None,
-        "recruiter_email": email or None,
-        "linkedin_url":    linkedin or None,
+        "job_id":          str(job.get("id")),
+        "message":         message,
+        "draft_status":    status,
+        "contacts":        "withheld" if contacts_present else "absent",
+        "recruiter_name":  None,
+        "recruiter_email": None,
+        "linkedin_url":    None,
+    }
+
+
+def outreach_response(job: dict) -> dict:
+    payload = outreach_payload(job)
+    if payload is not None:
+        return payload
+    return {
+        "job_id":          str(job.get("id")),
+        "message":         None,
+        "draft_status":    "absent",
+        "contacts":        "absent",
+        "recruiter_name":  None,
+        "recruiter_email": None,
+        "linkedin_url":    None,
     }
 
 
@@ -489,13 +515,7 @@ async def get_outreach(request: Request, job_id: int):
         job = await async_db.get_job_by_id(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
-        return {
-            "job_id":          str(job_id),
-            "message":         job.get("outreach_message"),
-            "recruiter_name":  job.get("recruiter_name"),
-            "recruiter_email": job.get("email"),
-            "linkedin_url":    job.get("linkedin_profile"),
-        }
+        return outreach_response(job)
     except HTTPException:
         raise
     except Exception as exc:

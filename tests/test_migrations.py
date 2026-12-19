@@ -296,7 +296,7 @@ def test_single_alembic_head():
         for line in result.stdout.splitlines()
         if line.strip() and not line.startswith("INFO")
     ]
-    assert heads == ["d2b4_pipeline_runs (head)"]
+    assert heads == ["d2b5_score_draft (head)"]
 
 
 def test_empty_upgrade_matches_schema_sql():
@@ -308,7 +308,7 @@ def test_empty_upgrade_matches_schema_sql():
     try:
         upgraded = _alembic(empty_url, "upgrade", "head")
         assert upgraded.returncode == 0, upgraded.stderr
-        assert _versions(empty_url) == ["d2b4_pipeline_runs"]
+        assert _versions(empty_url) == ["d2b5_score_draft"]
         _psql(schema_url, ROOT / "storage" / "schema.sql")
         _assert_same_catalog(empty_url, schema_url)
     finally:

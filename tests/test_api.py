@@ -116,8 +116,11 @@ def test_scored_pagination_and_batch_outreach(database):
     with database.cursor() as cursor:
         for score in (90, 60, None):
             cursor.execute(
-                """INSERT INTO jobs (job_hash, job_source, opportunity_score, outreach_message)
-                   VALUES (%s, %s, %s, 'Example draft')""",
+                """INSERT INTO jobs (
+                       job_hash, job_source, opportunity_score,
+                       draft_text, draft_status
+                   )
+                   VALUES (%s, %s, %s, 'Example draft', 'reviewable')""",
                 (uuid4().hex, source, score),
             )
 
@@ -404,12 +407,15 @@ def test_catalog_contract(database, monkeypatch):
             ("Hybrid", "Unknown", 40, ""),
             ("Yes", "Yes", 40, "Kept draft"),
         ):
+            draft_text = message if message == "Kept draft" else ""
+            draft_status = "reviewable" if draft_text else None
             cursor.execute(
                 """INSERT INTO jobs (
                        job_hash, job_source, opportunity_score, remote,
-                       visa_sponsorship, outreach_message, date_found
-                   ) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-                (uuid4().hex, source, score, remote, visa, message or "", found),
+                       visa_sponsorship, outreach_message, draft_text,
+                       draft_status, date_found
+                   ) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s) RETURNING id""",
+                (uuid4().hex, source, score, remote, visa, draft_text, draft_status, found),
             )
             ids.append(cursor.fetchone()[0])
         cursor.execute("SELECT COALESCE(MAX(id), 0) + 1000 FROM jobs")
@@ -435,6 +441,12 @@ def test_catalog_contract(database, monkeypatch):
     assert hybrid["visa_sponsorship"] is None
     assert client.get("/jobs/not-an-id").status_code == 422
     assert client.get(f"/jobs/{missing}").status_code == 404
+    single = client.get(f"/jobs/{ids[2]}/outreach")
+    assert single.status_code == 200
+    assert single.json()["message"] == "Kept draft"
+    assert single.json()["draft_status"] == "reviewable"
+    assert single.json()["recruiter_email"] is None
+    assert single.json()["linkedin_url"] is None
 
     async def fail_fanout(*args, **kwargs):
         raise AssertionError("outreach batch must not fetch one job at a time")
@@ -444,6 +456,8 @@ def test_catalog_contract(database, monkeypatch):
     assert batch.status_code == 200
     assert list(batch.json()) == [str(ids[2])]
     assert batch.json()[str(ids[2])]["message"] == "Kept draft"
+    assert batch.json()[str(ids[2])]["recruiter_name"] is None
+    assert batch.json()[str(ids[2])]["contacts"] == "absent"
     assert client.get("/jobs/outreach", params={"ids": "nope"}).status_code == 422
 
 
@@ -473,6 +487,11 @@ def test_job_golden_fixture():
         "email": None,
         "linkedin_url": None,
     }) is None
+    fixtures = json.loads((FIXTURES / "api_outreach.json").read_text())
+    assert outreach_payload(fixtures["rows"]["missing"]) is None
+    assert outreach_payload(fixtures["rows"]["reviewable"]) == fixtures["reviewable"]
+    assert outreach_payload(fixtures["rows"]["legacy_text"]) == fixtures["legacy_text"]
+    assert outreach_payload(fixtures["rows"]["withheld_contact"]) == fixtures["withheld_contact"]
 
 
 def test_route_table_matches_fixture():

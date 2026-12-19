@@ -139,5 +139,12 @@ def score_unscored_jobs():
 # ─────────────────────────────────────────────────────────────────────────
 # SELF-TEST
 # ─────────────────────────────────────────────────────────────────────────
-if __name__ == "__main__":
+def main():
+    from pipeline.legacy import refuse_legacy
+
+    refuse_legacy("run_scorer.py")
     score_unscored_jobs()
+
+
+if __name__ == "__main__":
+    main()
