@@ -4,7 +4,7 @@ struct OnboardingView: View {
 
     @Environment(AppEnvironment.self) private var env
 
-    @State private var serverURL = "http://127.0.0.1:8000"
+    @State private var serverURL = AppConfig.suggestedBaseURL
     @State private var apiKey = ""
 
     @State private var isValidating = false
@@ -167,13 +167,13 @@ struct OnboardingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("API Key", systemImage: "key.fill")
+                    Label("Client API key", systemImage: "key.fill")
                         .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
 
-                    SecureField("your-api-key", text: $apiKey)
+                    SecureField("client key", text: $apiKey)
                         .textFieldStyle(.plain)
                         .font(.subheadline)
                         .autocorrectionDisabled()
@@ -186,7 +186,7 @@ struct OnboardingView: View {
                                 .stroke(Color.indigo.opacity(0.3), lineWidth: 1)
                         )
 
-                    Text("This matches PIPELINE_API_KEY in your .env file.")
+                    Text("Use the client key printed by python -m api.provision. Do not use the operator key.")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -252,33 +252,39 @@ struct OnboardingView: View {
         let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let normalized: NormalizedServerURL
         do {
-            // Temporary Keychain write so APIClient can read the key during
-            // the health check below.
-            try KeychainManager.save(trimmedURL, for: .baseURL)
-            try KeychainManager.save(trimmedKey, for: .apiKey)
-
-            // Update the observable baseURL so APIClient.makeRequest() can
-            // construct the correct URL.  The key itself stays in Keychain.
-            env.baseURL = trimmedURL
-
+            normalized = try ConnectionURL.normalize(trimmedURL, policy: .current)
+        } catch ConnectionURLError.insecure {
+            errorMessage = "This build requires an https server."
+            isValidating = false
+            return
         } catch {
-            errorMessage = "Couldn't write credentials to Keychain. Try again."
+            errorMessage = "Enter a valid server URL."
             isValidating = false
             return
         }
 
-        let isReachable = await APIClient.shared.checkHealth()
-
-        if isReachable {
-            // Keychain already has the correct values from the write above.
-            // AppEnvironment.isConfigured will now return true and AppRouter
-            // will switch to MainTabView automatically.
-        } else {
-            // Validation failed — wipe the temporary Keychain entries.
-            KeychainManager.clearAll()
-            env.baseURL    = ""
-            errorMessage = "Couldn't reach the server. Check the URL and make sure `bash api/start.sh` is running."
+        do {
+            let account = try await APIClient.shared.probe(
+                baseURL: normalized.requestBase,
+                apiKey: trimmedKey
+            )
+            try env.saveCredentials(
+                baseURL: normalized.requestBase,
+                apiKey: trimmedKey,
+                accountId: account.id
+            )
+        } catch APIError.unauthorized, APIError.forbidden, APIError.decodingFailed(_) {
+            errorMessage = "This key was rejected. Use the client key printed by python -m api.provision. Do not use the operator key."
+        } catch is KeychainError {
+            errorMessage = "Couldn't write credentials to Keychain. Try again."
+        } catch is ConnectionStoreError {
+            errorMessage = "Couldn't write credentials to Keychain. Try again."
+        } catch APIError.invalidURL {
+            errorMessage = "Enter a valid server URL."
+        } catch {
+            errorMessage = "Couldn't reach the server. Check the URL and try again."
         }
 
         isValidating = false

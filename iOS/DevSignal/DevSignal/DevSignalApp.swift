@@ -6,10 +6,21 @@ struct DevSignalApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // Go straight to the main app — no onboarding screen.
-            MainTabView()
+            RootView()
                 .environment(environment)
                 .preferredColorScheme(.light)
+        }
+    }
+}
+
+private struct RootView: View {
+    @Environment(AppEnvironment.self) private var environment
+
+    var body: some View {
+        if environment.isConfigured {
+            MainTabView()
+        } else {
+            OnboardingView()
         }
     }
 }

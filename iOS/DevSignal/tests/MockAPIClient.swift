@@ -50,10 +50,5 @@ final class MockAPIClient: APIClientProtocol {
     func updateApplication(applicationId: String,
                            stage: String?, notes: String?) async throws {}
 
-    func checkHealth() async -> Bool { return true }
-
-    func runPipeline() async throws -> RunPipelineResponse {
-        return RunPipelineResponse(message: "Mock pipeline started")
-    }
 }
 #endif

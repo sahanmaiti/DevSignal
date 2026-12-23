@@ -1,50 +1,39 @@
-// PURPOSE:
-//   Secure storage for the API key and server URL.
-//   Uses iOS Keychain — encrypted, not backed up to iCloud,
-//   only accessible when device is unlocked.
-//
-// USAGE:
-//   try KeychainManager.save("my-key", for: .apiKey)
-//   let key = KeychainManager.load(.apiKey)
-//   KeychainManager.delete(.apiKey)
-
 import Foundation
 import Security
 
 enum KeychainKey: String {
-    case apiKey  = "com.devsignal.apiKey"
-    case baseURL = "com.devsignal.baseURL"
+    case apiKey = "apiKey"
+    case baseURL = "baseURL"
+    case accountId = "accountId"
 }
 
-enum KeychainError: Error {
+enum KeychainError: Error, Equatable {
     case saveFailed(OSStatus)
-    case loadFailed
     case deleteFailed(OSStatus)
+    case emptyValue
 }
 
 final class KeychainManager {
+    static let productionService = "com.sahan.DevSignal"
+    static let production = KeychainManager(service: productionService)
 
-    // ── Save ──────────────────────────────────────────────────────────────
+    let service: String
 
-    static func save(_ value: String, for key: KeychainKey) throws {
-        guard let data = value.data(using: .utf8) else { return }
+    init(service: String) {
+        self.service = service
+    }
 
-        // Delete any existing value first to avoid duplicate item error
-        let deleteQuery: [String: Any] = [
-            kSecClass as String:       kSecClassGenericPassword,
-            kSecAttrAccount as String: key.rawValue,
-        ]
+    func save(_ value: String, for key: KeychainKey) throws {
+        guard !value.isEmpty, let data = value.data(using: .utf8) else {
+            throw KeychainError.emptyValue
+        }
+
+        let deleteQuery = baseQuery(for: key)
         SecItemDelete(deleteQuery as CFDictionary)
 
-        // Add the new value
-        let addQuery: [String: Any] = [
-            kSecClass as String:            kSecClassGenericPassword,
-            kSecAttrAccount as String:      key.rawValue,
-            kSecValueData as String:        data,
-            // Only accessible when device is unlocked
-            // NOT backed up to iCloud — appropriate for API credentials
-            kSecAttrAccessible as String:   kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        ]
+        var addQuery = deleteQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         guard status == errSecSuccess else {
@@ -52,46 +41,40 @@ final class KeychainManager {
         }
     }
 
-    // ── Load ──────────────────────────────────────────────────────────────
-
-    static func load(_ key: KeychainKey) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String:       kSecClassGenericPassword,
-            kSecAttrAccount as String: key.rawValue,
-            kSecReturnData as String:  true,
-            kSecMatchLimit as String:  kSecMatchLimitOne,
-        ]
+    func load(_ key: KeychainKey) -> String? {
+        var query = baseQuery(for: key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-
         guard status == errSecSuccess,
               let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
+              let value = String(data: data, encoding: .utf8),
+              !value.isEmpty else {
             return nil
         }
-
         return value
     }
 
-    // ── Delete ────────────────────────────────────────────────────────────
-
-    static func delete(_ key: KeychainKey) throws {
-        let query: [String: Any] = [
-            kSecClass as String:       kSecClassGenericPassword,
-            kSecAttrAccount as String: key.rawValue,
-        ]
-
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KeychainError.deleteFailed(status)
+    func clearAll() throws {
+        var failure: OSStatus?
+        for key in [KeychainKey.apiKey, .baseURL, .accountId] {
+            let status = SecItemDelete(baseQuery(for: key) as CFDictionary)
+            if status != errSecSuccess && status != errSecItemNotFound {
+                failure = status
+            }
+        }
+        if let failure {
+            throw KeychainError.deleteFailed(failure)
         }
     }
 
-    // ── Clear all DevSignal credentials ───────────────────────────────────
-
-    static func clearAll() {
-        try? delete(.apiKey)
-        try? delete(.baseURL)
+    private func baseQuery(for key: KeychainKey) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.rawValue,
+        ]
     }
 }

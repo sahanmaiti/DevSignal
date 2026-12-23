@@ -1,35 +1,15 @@
-// PURPOSE:
-//   Manages all the state and data logic for the Discover tab.
-//   The View never calls the API directly — it just reads from here
-//   and calls methods here. This keeps the View clean and testable.
-//
-// @MainActor:
-//   All @Published property updates must happen on the main thread
-//   (UI thread). @MainActor guarantees this automatically.
-//
-// ObservableObject + @Published:
-//   ObservableObject makes this class watchable by SwiftUI.
-//   @Published means: when this property changes, notify all views
-//   that are watching this ViewModel to redraw themselves.
-//
-// Task { }:
-//   Task is Swift's way to start async work from a non-async context.
-//   SwiftUI's .onAppear modifier is not async, so we wrap async calls
-//   in Task { await ... } to bridge the gap.
-
 import Foundation
 import Combine
 
 @MainActor
 final class DiscoverViewModel: ObservableObject {
-
     @Published var jobs: [Job] = []
     @Published var isLoading = false
     @Published var isLoadingMore = false
     @Published var errorMessage: String? = nil
     @Published var hasMore = false
     @Published var totalCount = 0
-    @Published var cacheStatus: CacheStatus = .live  // ← new
+    @Published var cacheStatus: CacheStatus = .live
 
     @Published var minScore: Int = 0
     @Published var remoteOnly: Bool = false
@@ -37,128 +17,116 @@ final class DiscoverViewModel: ObservableObject {
     @Published var daysFresh: Int = 30
 
     private var currentPage = 1
+    private var generation = 0
     private let api: any APIClientProtocol
     private let cache: JobCache
+    private let scope: () -> String
 
-    init(api: (any APIClientProtocol)? = nil) {
+    init(
+        api: (any APIClientProtocol)? = nil,
+        cache: JobCache? = nil,
+        scope: (() -> String)? = nil
+    ) {
         self.api = api ?? APIClient.shared
-        self.cache = JobCache.shared
+        self.cache = cache ?? .shared
+        self.scope = scope ?? { AppEnvironment.shared.cacheScope }
     }
 
     func loadJobs() async {
-        guard !isLoading else { return }
+        generation += 1
+        let token = generation
         currentPage = 1
-        isLoading   = true
+        isLoading = true
+        isLoadingMore = false
         errorMessage = nil
-
-        do {
-            let page = try await api.fetchJobs(
-                minScore:  minScore,
-                remote:    remoteOnly ? true : nil,
-                visa:      visaOnly   ? true : nil,
-                source:    nil,
-                daysFresh: daysFresh,
-                page:      1,
-                perPage:   25
-            )
-            jobs       = page.jobs
-            hasMore    = page.hasMore
-            totalCount = page.total
-            cacheStatus = .live
-
-            // Write successful response to offline cache
-            cache.save(jobs: page.jobs)
-
-        } catch APIError.networkUnavailable, APIError.cancelled {
-            // Server unreachable — serve cached data
-            let (cached, isStale) = cache.loadJobs(minScore: minScore)
-            if !cached.isEmpty {
-                jobs        = cached
-                totalCount  = cached.count
-                hasMore     = false
-                cacheStatus = isStale
-                    ? .stale(Date())
-                    : .cached(Date())
-                errorMessage = nil   // suppress the error — we have data
-            } else {
-                errorMessage = "No internet connection and no cached data available."
-            }
-        } catch let apiError as APIError {
-            errorMessage = apiError.errorDescription
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
+        await fetchPage(1, token: token, replacing: true)
+        guard token == generation else { return }
         isLoading = false
     }
-    
-    // ── Load next page (called when user scrolls to the bottom) ───────────
-    
+
     func loadNextPage() async {
-        guard hasMore && !isLoadingMore && !isLoading else { return }
-        
+        guard hasMore, !isLoadingMore, !isLoading else { return }
+        let token = generation
+        let nextPage = currentPage + 1
         isLoadingMore = true
-        currentPage += 1
-        
-        do {
-            let page = try await api.fetchJobs(
-                minScore: minScore,
-                remote: remoteOnly ? true : nil,
-                visa: visaOnly ? true : nil,
-                source: nil,
-                daysFresh: daysFresh,
-                page: currentPage,
-                perPage: 25
-            )
-            
-            // APPEND new jobs to the existing list (don't replace)
-            jobs.append(contentsOf: page.jobs)
-            hasMore = page.hasMore
-            totalCount = page.total
-            
-        } catch {
-            // On pagination error, just stop — don't show an error banner
-            // because the user already has data on screen
-            currentPage -= 1  // revert so they can try again
-        }
-        
+        await fetchPage(nextPage, token: token, replacing: false)
+        guard token == generation else { return }
         isLoadingMore = false
     }
-    
-    // ── Refresh (pull-to-refresh) ─────────────────────────────────────────
-    // Same as loadJobs() but can be called from a refreshable modifier.
-    
+
     func refresh() async {
+        generation += 1
+        let token = generation
         currentPage = 1
-        
+        isLoadingMore = false
+        await fetchPage(1, token: token, replacing: true)
+    }
+
+    func applyFilters(minScore: Int, remoteOnly: Bool, visaOnly: Bool, daysFresh: Int) async {
+        self.minScore = minScore
+        self.remoteOnly = remoteOnly
+        self.visaOnly = visaOnly
+        self.daysFresh = daysFresh
+        await loadJobs()
+    }
+
+    private var query: JobQuery {
+        JobQuery(minScore: minScore, remote: remoteOnly, visa: visaOnly, daysFresh: daysFresh)
+    }
+
+    private func fetchPage(_ page: Int, token: Int, replacing: Bool) async {
+        let activeScope = scope()
+        let activeQuery = query
         do {
-            let page = try await api.fetchJobs(
-                minScore: minScore,
-                remote: remoteOnly ? true : nil,
-                visa: visaOnly ? true : nil,
+            let result = try await api.fetchJobs(
+                minScore: activeQuery.minScore,
+                remote: activeQuery.remote ? true : nil,
+                visa: activeQuery.visa ? true : nil,
                 source: nil,
-                daysFresh: daysFresh,
-                page: 1,
+                daysFresh: activeQuery.daysFresh,
+                page: page,
                 perPage: 25
             )
-            jobs = page.jobs
-            hasMore = page.hasMore
-            totalCount = page.total
+            guard token == generation else { return }
+            if replacing {
+                jobs = result.jobs
+                currentPage = 1
+                cache.save(jobs: result.jobs, scope: activeScope, query: activeQuery)
+            } else {
+                jobs.append(contentsOf: result.jobs)
+                currentPage = page
+            }
+            hasMore = result.hasMore
+            totalCount = result.total
+            cacheStatus = .live
             errorMessage = nil
+        } catch APIError.cancelled {
+            return
+        } catch APIError.networkUnavailable {
+            guard token == generation, replacing else { return }
+            applyCache(scope: activeScope, query: activeQuery)
         } catch let apiError as APIError {
+            guard token == generation else { return }
+            if !replacing { return }
             errorMessage = apiError.errorDescription
         } catch {
+            guard token == generation else { return }
+            if !replacing { return }
             errorMessage = error.localizedDescription
         }
     }
-    
-    // ── Apply filters (resets and reloads) ────────────────────────────────
-    
-    func applyFilters(minScore: Int, remoteOnly: Bool, visaOnly: Bool, daysFresh: Int) async {
-        self.minScore   = minScore
-        self.remoteOnly = remoteOnly
-        self.visaOnly   = visaOnly
-        self.daysFresh  = daysFresh
-        await loadJobs()
+
+    private func applyCache(scope: String, query: JobQuery) {
+        let cached = cache.loadJobs(scope: scope, query: query)
+        guard let cachedAt = cached.cachedAt, !cached.jobs.isEmpty else {
+            errorMessage = "No internet connection and no cached data available."
+            return
+        }
+        jobs = cached.jobs
+        totalCount = cached.jobs.count
+        hasMore = false
+        currentPage = 1
+        cacheStatus = cached.isStale ? .stale(cachedAt) : .cached(cachedAt)
+        errorMessage = nil
     }
 }

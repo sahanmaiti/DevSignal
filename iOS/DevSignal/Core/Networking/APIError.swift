@@ -14,7 +14,8 @@ import Foundation
 
 enum APIError: Error, LocalizedError {
     case invalidURL
-    case unauthorized           // 401 — wrong API key
+    case unauthorized           // 401 — missing or rejected credential
+    case forbidden              // 403 — credential is not a client key
     case notFound               // 404 — job doesn't exist
     case serverError(Int)       // 500+ — server crashed
     case decodingFailed(String) // JSON didn't match our struct
@@ -30,7 +31,9 @@ enum APIError: Error, LocalizedError {
         case .invalidURL:
             return "Invalid server URL. Check your settings."
         case .unauthorized:
-            return "Invalid API key. Check your settings."
+            return "This key was rejected. Open Settings and disconnect, then sign in with a client key."
+        case .forbidden:
+            return "This key cannot be used on the phone. Use a client key."
         case .notFound:
             return "Job not found."
         case .serverError(let code):

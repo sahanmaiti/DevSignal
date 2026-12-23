@@ -31,6 +31,4 @@ protocol APIClientProtocol {
         stage: String?,
         notes: String?
     ) async throws
-    func checkHealth() async -> Bool
-    func runPipeline() async throws -> RunPipelineResponse
 }

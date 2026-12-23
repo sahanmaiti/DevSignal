@@ -102,7 +102,7 @@ struct Application: Decodable, Identifiable, Hashable {
 
     var appliedAgoText: String {
         guard let appliedAt,
-              let date = ISO8601DateFormatter().date(from: appliedAt) else {
+              let date = ISO8601Parsing.date(from: appliedAt) else {
             return "Recently"
         }
         let days = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0

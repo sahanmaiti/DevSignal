@@ -24,7 +24,6 @@ struct HomeView: View {
     @StateObject private var viewModel = HomeViewModel()
     @Environment(AppEnvironment.self) private var env
     @State private var showSettings = false
-    @State private var showPipelineAlert = false
     @State private var isUserRefreshing = false
 
     var body: some View {
@@ -33,8 +32,19 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     greetingSection
 
+                    if let banner = viewModel.cacheStatus.bannerText {
+                        Text(banner)
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(viewModel.cacheStatus.bannerColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+
                     if let error = viewModel.errorMessage {
-                        Text("⚠️ \(error)")
+                        Text(error)
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .padding(.horizontal, 12)
@@ -62,28 +72,6 @@ struct HomeView: View {
             .navigationTitle("DevSignal")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Task {
-                            await viewModel.runPipelineAndWatch()
-                            showPipelineAlert = (viewModel.pipelineStatusMessage != nil || viewModel.errorMessage != nil)
-                            if viewModel.errorMessage == nil {
-                                env.markDataUpdated()
-                            }
-                        }
-                    } label: {
-                        if viewModel.isRunningPipeline {
-                            ProgressView()
-                                .tint(.secondary)
-                        } else {
-                            Label("Run Pipeline", systemImage: "bolt.fill")
-                                .labelStyle(.iconOnly)
-                                .foregroundStyle(.indigo)
-                        }
-                    }
-                    .disabled(viewModel.isRunningPipeline)
-                    .accessibilityLabel(viewModel.isRunningPipeline ? "Pipeline running" : "Run pipeline")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showSettings = true
@@ -106,15 +94,6 @@ struct HomeView: View {
 
                 await viewModel.load(force: true)
             }
-            .alert("Pipeline", isPresented: $showPipelineAlert) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                if let error = viewModel.errorMessage {
-                    Text(error)
-                } else {
-                    Text(viewModel.pipelineStatusMessage ?? "Pipeline started.")
-                }
-            }
         }
     }
 
@@ -128,11 +107,6 @@ struct HomeView: View {
                 Text("Pipeline ran \(stats.lastRunText)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if viewModel.isRunningPipeline {
-                    Text("Running pipeline…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             } else {
                 Text("Your iOS job radar")
                     .font(.subheadline)
@@ -168,7 +142,7 @@ struct HomeView: View {
                 ContentUnavailableView(
                     "No top jobs yet",
                     systemImage: "magnifyingglass",
-                    description: Text("Run the pipeline to discover iOS opportunities.")
+                    description: Text("Pull to refresh when your server has listings.")
                 )
                 .frame(height: 150)
             } else {

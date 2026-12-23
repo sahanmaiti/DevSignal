@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @State private var disconnectError: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -30,31 +31,36 @@ struct SettingsView: View {
         .presentationCornerRadius(28)
     }
 
-    // ── Server section ────────────────────────────────────────────────────
-
     private var serverSection: some View {
         Section("Connection") {
             HStack {
                 Label("Status", systemImage: "circle.fill")
                     .foregroundStyle(.primary)
                 Spacer()
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 8, height: 8)
-                    Text("Connected")
-                        .font(.subheadline)
-                        .foregroundStyle(.green)
-                }
+                Text(env.isConfigured ? "Saved on this device" : "Not signed in")
+                    .font(.subheadline)
+                    .foregroundStyle(env.isConfigured ? .green : .secondary)
             }
 
             HStack {
                 Label("Server", systemImage: "server.rack")
                 Spacer()
-                Text("DevSignal Cloud")
+                Text(env.baseURL.isEmpty ? "None" : env.baseURL)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
             }
+
+            if let disconnectError {
+                Text(disconnectError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            Button("Disconnect", role: .destructive) {
+                disconnect()
+            }
+            .disabled(!env.isConfigured)
         }
     }
 
@@ -82,6 +88,18 @@ struct SettingsView: View {
                     .foregroundStyle(.indigo)
             }
         }
+    }
+
+    private func disconnect() {
+        let scope = env.cacheScope
+        do {
+            try env.clearCredentials()
+        } catch {
+            disconnectError = "Couldn't remove the saved sign-in. Try again."
+            return
+        }
+        JobCache.shared.purge(scope: scope)
+        dismiss()
     }
 }
 

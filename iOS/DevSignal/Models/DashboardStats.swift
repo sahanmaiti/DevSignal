@@ -45,26 +45,7 @@ struct DashboardStats: Codable {
     }
 
     private static func parsePipelineDate(_ raw: String) -> Date? {
-        let isoWithFractional = ISO8601DateFormatter()
-        isoWithFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = isoWithFractional.date(from: raw) {
-            return date
-        }
-
-        let iso = ISO8601DateFormatter()
-        if let date = iso.date(from: raw) {
-            return date
-        }
-
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        if let date = formatter.date(from: raw) {
-            return date
-        }
-
-        return nil
+        ISO8601Parsing.date(from: raw)
     }
 }
 

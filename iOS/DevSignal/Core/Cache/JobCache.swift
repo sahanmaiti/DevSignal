@@ -1,145 +1,198 @@
-// PURPOSE:
-//   Persists jobs and stats to disk using SwiftData so the app
-//   remains usable when the server is unreachable.
-//
-// STRATEGY:
-//   - On every successful API response, write to SwiftData.
-//   - On API failure, read from SwiftData and show a "Cached" banner.
-//   - TTL: cached data older than 24 hours is considered stale.
-
 import Foundation
 import SwiftData
 
-// ── SwiftData model for a cached job ──────────────────────────────────────
+struct JobQuery: Equatable {
+    var minScore: Int
+    var remote: Bool
+    var visa: Bool
+    var daysFresh: Int
+
+    var key: String {
+        "min=\(minScore)|remote=\(remote)|visa=\(visa)|days=\(daysFresh)"
+    }
+}
+
+struct CachedJobRead {
+    var jobs: [Job]
+    var cachedAt: Date?
+    var isStale: Bool
+}
+
+struct CachedStatsRead {
+    var stats: DashboardStats?
+    var cachedAt: Date?
+    var isStale: Bool
+}
 
 @Model
 final class CachedJob {
-    @Attribute(.unique) var jobId: String
-    var jsonData: Data          // full JSON blob of the Job struct
+    @Attribute(.unique) var rowId: String
+    var scope: String
+    var queryKey: String
+    var jobId: String
+    var jsonData: Data
     var score: Int
     var cachedAt: Date
 
-    init(job: Job, jsonData: Data) {
-        self.jobId    = job.id
+    init(scope: String, queryKey: String, job: Job, jsonData: Data, cachedAt: Date) {
+        self.rowId = scope + "\u{1e}" + queryKey + "\u{1e}" + job.id
+        self.scope = scope
+        self.queryKey = queryKey
+        self.jobId = job.id
         self.jsonData = jsonData
-        self.score    = job.displayScore
-        self.cachedAt = Date()
+        self.score = job.displayScore
+        self.cachedAt = cachedAt
     }
 }
-
-// ── SwiftData model for cached stats ──────────────────────────────────────
 
 @Model
 final class CachedStats {
-    var id: String = "global"   // singleton row
+    @Attribute(.unique) var scope: String
     var jsonData: Data
     var cachedAt: Date
 
-    init(jsonData: Data) {
+    init(scope: String, jsonData: Data, cachedAt: Date) {
+        self.scope = scope
         self.jsonData = jsonData
-        self.cachedAt = Date()
+        self.cachedAt = cachedAt
     }
 }
 
-// ── Cache manager ──────────────────────────────────────────────────────────
-
 @MainActor
 final class JobCache {
-    static let shared = JobCache()
+    static let shared = JobCache(inMemory: false)
 
     private var container: ModelContainer?
-    private let ttl: TimeInterval = 24 * 60 * 60  // 24 hours
+    private let ttl: TimeInterval = 24 * 60 * 60
 
-    private init() {
+    init(inMemory: Bool) {
         do {
             let schema = Schema([CachedJob.self, CachedStats.self])
-            let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
-            container  = try ModelContainer(for: schema, configurations: config)
+            let configuration: ModelConfiguration
+            if inMemory {
+                configuration = ModelConfiguration(
+                    UUID().uuidString,
+                    schema: schema,
+                    isStoredInMemoryOnly: true,
+                    cloudKitDatabase: .none
+                )
+            } else {
+                let url = try Self.storeURL()
+                configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+            }
+            container = try ModelContainer(for: schema, configurations: configuration)
         } catch {
-            print("⚠️ JobCache: SwiftData init failed: \(error). Offline cache disabled.")
+            print("JobCache: SwiftData init failed: \(error). Offline cache disabled.")
         }
     }
 
-    // ── Write ──────────────────────────────────────────────────────────
-
-    func save(jobs: [Job]) {
-        guard let container else { return }
+    func save(jobs: [Job], scope: String, query: JobQuery) {
+        guard let container, !scope.isEmpty else { return }
         let context = ModelContext(container)
-        let encoder = JSONEncoder()
+        let queryKey = query.key
+        deleteJobs(scope: scope, queryKey: queryKey, context: context)
 
+        let encoder = JSONEncoder()
+        let cachedAt = Date()
         for job in jobs {
             guard let data = try? encoder.encode(job) else { continue }
-            // Upsert — delete existing row for this id first
-            let id = job.id
-            let existing = try? context.fetch(
-                FetchDescriptor<CachedJob>(
-                    predicate: #Predicate { $0.jobId == id }
-                )
-            )
-            existing?.forEach { context.delete($0) }
-            context.insert(CachedJob(job: job, jsonData: data))
+            context.insert(CachedJob(
+                scope: scope,
+                queryKey: queryKey,
+                job: job,
+                jsonData: data,
+                cachedAt: cachedAt
+            ))
         }
-
         try? context.save()
     }
 
-    func saveStats(_ stats: DashboardStats) {
+    func saveStats(_ stats: DashboardStats, scope: String) {
         guard let container,
+              !scope.isEmpty,
               let data = try? JSONEncoder().encode(stats) else { return }
         let context = ModelContext(container)
-
-        // Singleton row — delete and re-insert
-        let existing = try? context.fetch(FetchDescriptor<CachedStats>())
-        existing?.forEach { context.delete($0) }
-        context.insert(CachedStats(jsonData: data))
+        deleteStats(scope: scope, context: context)
+        context.insert(CachedStats(scope: scope, jsonData: data, cachedAt: Date()))
         try? context.save()
     }
 
-    // ── Read ───────────────────────────────────────────────────────────
-
-    func loadJobs(minScore: Int = 0, limit: Int = 25) -> (jobs: [Job], isStale: Bool) {
-        guard let container else { return ([], false) }
+    func loadJobs(
+        scope: String,
+        query: JobQuery,
+        limit: Int = 25,
+        now: Date = Date()
+    ) -> CachedJobRead {
+        guard let container, !scope.isEmpty else {
+            return CachedJobRead(jobs: [], cachedAt: nil, isStale: false)
+        }
         let context = ModelContext(container)
-
-        var descriptor = FetchDescriptor<CachedJob>(
-            predicate: #Predicate { $0.score >= minScore },
-            sortBy: [SortDescriptor(\.score, order: .reverse)]
-        )
-        descriptor.fetchLimit = limit
-
-        guard let cached = try? context.fetch(descriptor),
-              !cached.isEmpty else { return ([], false) }
-
-        let decoder = JSONDecoder()
-        let jobs = cached.compactMap { row -> Job? in
-            try? decoder.decode(Job.self, from: row.jsonData)
+        let queryKey = query.key
+        let predicate = #Predicate<CachedJob> { row in
+            row.scope == scope && row.queryKey == queryKey
+        }
+        guard let rows = try? context.fetch(FetchDescriptor(predicate: predicate)),
+              !rows.isEmpty else {
+            return CachedJobRead(jobs: [], cachedAt: nil, isStale: false)
         }
 
-        let oldest = cached.map(\.cachedAt).min() ?? Date()
-        let isStale = Date().timeIntervalSince(oldest) > ttl
-
-        return (jobs, isStale)
+        let decoder = JSONDecoder()
+        let jobs = rows
+            .sorted { $0.score > $1.score }
+            .prefix(limit)
+            .compactMap { row -> Job? in
+                try? decoder.decode(Job.self, from: row.jsonData)
+            }
+        let cachedAt = rows.map(\.cachedAt).min()
+        let isStale = cachedAt.map { now.timeIntervalSince($0) > ttl } ?? false
+        return CachedJobRead(jobs: jobs, cachedAt: cachedAt, isStale: isStale)
     }
 
-    func loadStats() -> (stats: DashboardStats?, isStale: Bool) {
-        guard let container else { return (nil, false) }
+    func loadStats(scope: String, now: Date = Date()) -> CachedStatsRead {
+        guard let container, !scope.isEmpty else {
+            return CachedStatsRead(stats: nil, cachedAt: nil, isStale: false)
+        }
         let context = ModelContext(container)
-
-        guard let row = try? context.fetch(FetchDescriptor<CachedStats>()).first,
-              let stats = try? JSONDecoder().decode(DashboardStats.self, from: row.jsonData)
-        else { return (nil, false) }
-
-        let isStale = Date().timeIntervalSince(row.cachedAt) > ttl
-        return (stats, isStale)
+        let predicate = #Predicate<CachedStats> { $0.scope == scope }
+        guard let row = try? context.fetch(FetchDescriptor(predicate: predicate)).first,
+              let stats = try? JSONDecoder().decode(DashboardStats.self, from: row.jsonData) else {
+            return CachedStatsRead(stats: nil, cachedAt: nil, isStale: false)
+        }
+        let isStale = now.timeIntervalSince(row.cachedAt) > ttl
+        return CachedStatsRead(stats: stats, cachedAt: row.cachedAt, isStale: isStale)
     }
 
-    // ── Purge ──────────────────────────────────────────────────────────
-
-    func clearAll() {
-        guard let container else { return }
+    func purge(scope: String) {
+        guard let container, !scope.isEmpty else { return }
         let context = ModelContext(container)
-        try? context.delete(model: CachedJob.self)
-        try? context.delete(model: CachedStats.self)
+        deleteJobs(scope: scope, queryKey: nil, context: context)
+        deleteStats(scope: scope, context: context)
         try? context.save()
+    }
+
+    private func deleteJobs(scope: String, queryKey: String?, context: ModelContext) {
+        let predicate = #Predicate<CachedJob> { $0.scope == scope }
+        let rows = try? context.fetch(FetchDescriptor(predicate: predicate))
+        rows?
+            .filter { queryKey == nil || $0.queryKey == queryKey }
+            .forEach { context.delete($0) }
+    }
+
+    private func deleteStats(scope: String, context: ModelContext) {
+        let predicate = #Predicate<CachedStats> { $0.scope == scope }
+        let rows = try? context.fetch(FetchDescriptor(predicate: predicate))
+        rows?.forEach { context.delete($0) }
+    }
+
+    private static func storeURL() throws -> URL {
+        let base = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let directory = base.appendingPathComponent("DevSignal", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent("JobCache-v2.store")
     }
 }

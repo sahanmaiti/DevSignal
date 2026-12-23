@@ -112,6 +112,31 @@ struct Job: Codable, Identifiable {
         visaSponsorship = Self.decodeBoolOrString(c, forKey: .visaSponsorship)
     }
 
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let intId = Int(id) {
+            try container.encode(intId, forKey: .id)
+        } else {
+            try container.encode(id, forKey: .id)
+        }
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(company, forKey: .company)
+        try container.encode(source, forKey: .source)
+        try container.encode(url, forKey: .url)
+        try container.encodeIfPresent(score, forKey: .score)
+        try container.encodeIfPresent(scoreBreakdown, forKey: .scoreBreakdown)
+        try container.encodeIfPresent(scoreExplanation, forKey: .scoreExplanation)
+        try container.encodeIfPresent(isRemote, forKey: .isRemote)
+        try container.encodeIfPresent(visaSponsorship, forKey: .visaSponsorship)
+        try container.encodeIfPresent(isIosProduct, forKey: .isIosProduct)
+        try container.encodeIfPresent(experienceRequired, forKey: .experienceRequired)
+        try container.encodeIfPresent(location, forKey: .location)
+        try container.encodeIfPresent(salary, forKey: .salary)
+        try container.encodeIfPresent(postedAt, forKey: .postedAt)
+        try container.encodeIfPresent(discoveredAt, forKey: .discoveredAt)
+        try container.encodeIfPresent(applicationStatus, forKey: .applicationStatus)
+    }
+
     // Helper: tries Bool first, then interprets "Yes"/"yes"/"true"/"1" as true
     private static func decodeBoolOrString(
         _ c: KeyedDecodingContainer<CodingKeys>,
@@ -154,7 +179,7 @@ struct Job: Codable, Identifiable {
     // Human-readable "posted X days ago" string
     var postedAgoText: String {
         guard let postedAt,
-              let date = ISO8601DateFormatter().date(from: postedAt) else {
+              let date = ISO8601Parsing.date(from: postedAt) else {
             return "Unknown date"
         }
         let days = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 0

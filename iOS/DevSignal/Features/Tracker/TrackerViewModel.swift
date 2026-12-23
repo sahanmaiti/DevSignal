@@ -26,6 +26,7 @@ final class TrackerViewModel: ObservableObject {
     @Published private var stageOverrides: [String: ApplicationStage] = [:]
     
     private let api: any APIClientProtocol
+    private var generation = 0
 
     init(api: (any APIClientProtocol)? = nil) {
         self.api = api ?? APIClient.shared
@@ -51,28 +52,39 @@ final class TrackerViewModel: ObservableObject {
     // ── Load / Refresh ────────────────────────────────────────────────────
     
     func load() async {
-        guard !isLoading else { return }
+        generation += 1
+        let token = generation
         isLoading = true
         errorMessage = nil
         do {
-            applications = try await api.fetchApplications()
+            let fetched = try await api.fetchApplications()
+            guard token == generation else { return }
+            applications = fetched
         } catch let e as APIError {
+            guard token == generation else { return }
             errorMessage = e.errorDescription
         } catch {
+            guard token == generation else { return }
             errorMessage = error.localizedDescription
         }
+        guard token == generation else { return }
         isLoading = false
     }
     
     func refresh() async {
+        generation += 1
+        let token = generation
+        stageOverrides = [:]
         do {
-            // Clear overrides FIRST so server is source of truth after refresh
-            stageOverrides = [:]
-            applications = try await api.fetchApplications()
+            let fetched = try await api.fetchApplications()
+            guard token == generation else { return }
+            applications = fetched
             errorMessage = nil
         } catch let e as APIError {
+            guard token == generation else { return }
             errorMessage = e.errorDescription
         } catch {
+            guard token == generation else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -87,7 +99,10 @@ final class TrackerViewModel: ObservableObject {
         let currentOverride = stageOverrides[application.applicationId]
         let oldStage = currentOverride ?? application.stage
         guard oldStage != newStage else { return }
-        
+
+        generation += 1
+        let token = generation
+
         // 1. Optimistic update — UI moves immediately
         stageOverrides[application.applicationId] = newStage
         
@@ -106,6 +121,7 @@ final class TrackerViewModel: ObservableObject {
                 notes:         nil
             )
             
+            guard token == generation else { return }
             // SUCCESS: update the local array directly — no re-fetch needed.
             // This avoids the race where a second in-flight fetch overwrites
             // a concurrent optimistic move.
@@ -119,6 +135,7 @@ final class TrackerViewModel: ObservableObject {
             stageOverrides.removeValue(forKey: application.applicationId)
             
         } catch {
+            guard token == generation else { return }
             // FAILURE: revert the optimistic update
             stageOverrides[application.applicationId] = oldStage
             errorMessage = "Couldn't update stage. Check your connection."
