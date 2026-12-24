@@ -64,7 +64,6 @@ class OutreachGenerator:
             raise ValueError("GROQ_API_KEY not set in .env")
         self.client    = Groq(api_key=GROQ_API_KEY)
         self.model     = GROQ_MODEL
-        self.min_score = min_score
 
     def generate(self, job: dict,
                 ios_product_desc: str = "",
@@ -100,7 +99,7 @@ class OutreachGenerator:
             message = message.strip('"').strip("'")
 
             # Enforce length limit
-            if len(message) > 197:
+            if len(message) > 300:
                 message = message[:297] + "..."
 
             return message

@@ -26,7 +26,7 @@ import sys
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -105,15 +105,16 @@ VALID_VALUES = {
 EXPECTED_KEYS = list(VALID_VALUES.keys())
 
 
+from ai.scorer import rank_jobs
+from pipeline.runner import RUN_BUDGET_SECONDS
+from pipeline.scoring import build_scorer
 from storage.db_client import DBClient
-from ai.scorer import OpportunityScorer
 
 
 def score_unscored_jobs():
     """
-    Fetches all unscored jobs from PostgreSQL,
-    scores them with Groq,
-    and updates the DB.
+    Fetches all unscored jobs from PostgreSQL, scores them, and updates the DB.
+    Jobs past the model request cap or time budget get heuristic scores.
     """
     db = DBClient()
     print("\nFetching unscored jobs...")
@@ -122,18 +123,28 @@ def score_unscored_jobs():
         print("No unscored jobs found.")
         return
     print(f"Found {len(jobs)} unscored jobs.\n")
-    scorer = OpportunityScorer()
-    for i, job in enumerate(jobs):
-        print(f"[{i+1}/{len(jobs)}] Scoring {job.get('company', '?')}...")
-        result = scorer.score(job)
+
+    def clock():
+        return datetime.now(timezone.utc)
+
+    decisions = rank_jobs(
+        build_scorer(),
+        jobs,
+        clock=clock,
+        deadline=clock() + timedelta(seconds=RUN_BUDGET_SECONDS),
+        sleeper=time.sleep,
+    )
+    for i, (job, decision) in enumerate(zip(jobs, decisions)):
         db.update_score(
             job_id=job["id"],
-            score=result["score"],
-            breakdown=result["breakdown"],
-            outreach_message=result.get("summary", "")
+            score=decision.score,
+            breakdown=decision.breakdown,
+            outreach_message=decision.explanation,
         )
-    print(f"→ {result['score']}/100")
-    time.sleep(3)
+        print(
+            f"[{i+1}/{len(jobs)}] {job.get('company', '?')} "
+            f"→ {decision.score}/100 ({decision.method})"
+        )
     print("\nScoring complete.")
 
 # ─────────────────────────────────────────────────────────────────────────
