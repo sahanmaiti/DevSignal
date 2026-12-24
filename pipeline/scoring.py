@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from ai.draft import build_draft, listing_url
+from ai.draft import build_draft
 from ai.scorer import OpportunityScorer, rank_jobs
 from storage.pipeline_store import LeaseLost
 
@@ -26,17 +26,6 @@ def empty_score_counts() -> dict:
     }
 
 
-def listing_from_job(job: dict, score: int) -> dict:
-    return {
-        "company": job.get("company") or "",
-        "id": int(job["id"]),
-        "role": job.get("role") or "",
-        "score": int(score or 0),
-        "source": job.get("job_source") or "",
-        "url": listing_url(job),
-    }
-
-
 def score_claimed_jobs(
     store,
     run_id: str,
@@ -47,7 +36,7 @@ def score_claimed_jobs(
     deadline: datetime,
     ttl_seconds: int,
     sleeper,
-) -> tuple[dict, list[dict]]:
+) -> dict:
     checkpoint = store.read_checkpoint(run_id)
     ids = []
     for value in checkpoint.get("job_ids") or []:
@@ -73,9 +62,7 @@ def score_claimed_jobs(
     )
     counts = empty_score_counts()
     rows = []
-    listings = []
     for job, decision in zip(ordered, decisions):
-        listings.append(listing_from_job(job, decision.score))
         if decision.replayed:
             counts["replayed"] += 1
             continue
@@ -98,4 +85,4 @@ def score_claimed_jobs(
         )
     if rows:
         store.save_scores(run_id, token, rows, clock(), ttl_seconds)
-    return counts, listings
+    return counts

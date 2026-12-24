@@ -78,7 +78,7 @@ def test_rendered_service_job_and_paused_scheduler():
     assert task["maxRetries"] == 0
     assert task["timeoutSeconds"] == 300
     assert job_container["resources"]["limits"] == {"cpu": "1", "memory": "512Mi"}
-    assert job_container["args"] == ["pipeline", "run", "--mode", "scheduled", "--no-notify"]
+    assert job_container["args"] == ["pipeline", "run", "--mode", "scheduled"]
     assert job_container["image"] == image
     assert _env(job_container["env"], "DB_POOL_MAX")["value"] == "1"
     assert _env(job_container["env"], "APP_ENV")["value"] == "production"
@@ -93,7 +93,7 @@ def test_rendered_service_job_and_paused_scheduler():
     assert "jwt-secret" in api_refs
     assert "pipeline-api-key" in api_refs
     assert "job-database-url" not in api_refs
-    assert not any("groq" in name or "telegram" in name for name in api_refs)
+    assert not any("groq" in name for name in api_refs)
     assert "job-database-url" in job_refs
     for banned in ("jwt-secret", "pipeline-api-key", "api-database-url"):
         assert banned not in job_refs

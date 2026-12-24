@@ -231,5 +231,4 @@ def test_failed_empty_and_foreign_expiry_stay_inside_one_source(source_db):
 def test_batch_loader_does_not_use_legacy_insert():
     text = (ROOT / "processors" / "source_batch.py").read_text()
     assert "insert_jobs" not in text
-    assert "telegram" not in text
     assert "import requests" not in text

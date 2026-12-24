@@ -29,9 +29,9 @@ class AsyncDBClient:
             db_client.count_jobs_filtered, filters
         )
 
-    async def get_job_by_id(self, job_id: int) -> dict | None:
+    async def get_job_by_id(self, job_id: int, user_id: str | None = None) -> dict | None:
         return await asyncio.to_thread(
-            db_client.get_job_by_id, job_id
+            db_client.get_job_by_id, job_id, user_id
         )
 
     async def get_all_applications(self) -> list:
@@ -57,13 +57,6 @@ class AsyncDBClient:
     async def get_unscored_jobs(self) -> list:
         return await asyncio.to_thread(
             db_client.get_unscored_jobs
-        )
-
-    async def get_top_opportunities(self,
-                                    min_score: int = 45,
-                                    limit: int = 5) -> list:
-        return await asyncio.to_thread(
-            db_client.get_top_opportunities, min_score, limit
         )
 
     # ── Write methods ─────────────────────────────────────────────────────

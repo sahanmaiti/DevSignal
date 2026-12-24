@@ -18,7 +18,6 @@ COPY --chown=app:app api api
 COPY --chown=app:app ai ai
 COPY --chown=app:app config config
 COPY --chown=app:app deploy deploy
-COPY --chown=app:app notifications notifications
 COPY --chown=app:app pipeline pipeline
 COPY --chown=app:app processors processors
 COPY --chown=app:app scrapers scrapers

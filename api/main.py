@@ -397,6 +397,12 @@ async def delete_api_key(key_id: UUID, user: dict = Depends(require_user)):
 # JOBS
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _caller_id(request: Request) -> str | None:
+    """The client's user id. The operator key has none."""
+    caller = getattr(request.state, "user", None)
+    return caller["id"] if isinstance(caller, dict) else None
+
+
 @app.get("/jobs", tags=["jobs"])
 @limiter.limit("30/minute")
 async def get_jobs(
@@ -416,8 +422,7 @@ async def get_jobs(
         if visa    is not None: filters["visa_sponsorship"] = visa
         if source  is not None: filters["source"]           = source
         if applied is not None: filters["applied"]          = applied
-        caller = getattr(request.state, "user", None)
-        filters["owner_id"] = caller["id"] if isinstance(caller, dict) else None
+        filters["owner_id"] = _caller_id(request)
 
         offset = (page - 1) * per_page
         jobs_raw = await async_db.get_jobs_filtered(filters, limit=per_page + 1, offset=offset)
@@ -501,7 +506,7 @@ async def get_outreach_batch(
 @limiter.limit("60/minute")
 async def get_job(request: Request, job_id: int):
     try:
-        job = await async_db.get_job_by_id(job_id)
+        job = await async_db.get_job_by_id(job_id, _caller_id(request))
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         return serialize_job(job)

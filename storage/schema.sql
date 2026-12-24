@@ -494,38 +494,6 @@ CREATE TABLE IF NOT EXISTS pipeline_source_status (
 
 
 -- ═══════════════════════════════════════════════════════════════════════
--- TABLE: notification_outbox
--- A suppressed row is not a delivery. Day 5 never moves it to a sendable state.
--- ═══════════════════════════════════════════════════════════════════════
-
-CREATE TABLE IF NOT EXISTS notification_outbox (
-    id                UUID            PRIMARY KEY DEFAULT gen_random_uuid(),
-    pipeline          TEXT            NOT NULL,
-    slot              TIMESTAMPTZ     NOT NULL,
-    channel           TEXT            NOT NULL,
-    destination       TEXT            NOT NULL,
-    kind              TEXT            NOT NULL,
-    state             TEXT            NOT NULL,
-    payload           JSONB           NOT NULL DEFAULT '{}'::jsonb,
-    attempt           INTEGER         NOT NULL DEFAULT 0,
-    created_at        TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
-    CONSTRAINT notification_outbox_key UNIQUE (
-        pipeline, slot, channel, destination, kind
-    ),
-    CONSTRAINT notification_outbox_state_check CHECK (
-        state IN (
-            'suppressed',
-            'held',
-            'sending',
-            'sent',
-            'ambiguous',
-            'failed'
-        )
-    )
-);
-
-
--- ═══════════════════════════════════════════════════════════════════════
 -- VERIFICATION
 -- ═══════════════════════════════════════════════════════════════════════
 

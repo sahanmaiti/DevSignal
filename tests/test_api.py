@@ -335,10 +335,17 @@ def test_two_clients_cannot_see_each_others_tracker(database, monkeypatch):
         )
         assert cursor.fetchone()[0] == "quarantined note"
 
+    with database.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO pipeline_runs
+                   (pipeline, slot, mode, status, fencing_token, lease_expires_at, owner, attempt, finished_at)
+               VALUES ('stats-probe', NOW(), 'manual', 'succeeded', 1, NOW(), 'probe', 1, '2099-01-01T00:00:00Z')"""
+        )
     stats_a = client.get("/stats", headers=headers_a)
     stats_b = client.get("/stats", headers=headers_b)
     assert stats_a.status_code == 200
     assert stats_a.json()["applied_count"] == 2
+    assert stats_a.json()["pipeline_last_run"] == "2099-01-01T00:00:00Z"
     assert stats_a.json()["reply_rate"] > 0
     assert stats_b.json()["applied_count"] == 1
     assert stats_b.json()["interview_count"] == 1
@@ -352,6 +359,11 @@ def test_two_clients_cannot_see_each_others_tracker(database, monkeypatch):
 
     applied = client.get("/jobs", headers=headers_a, params={"source": source, "applied": True})
     assert {job["id"] for job in applied.json()["jobs"]} == {shared_job, only_a}
+    # The app disables Apply from this field, and only the caller's stage counts.
+    stage_a = client.get(f"/jobs/{only_a}", headers=headers_a).json()["application_status"]
+    assert stage_a and {job["id"]: job["application_status"] for job in applied.json()["jobs"]}[only_a] == stage_a
+    assert client.get(f"/jobs/{only_a}", headers=headers_b).json()["application_status"] is None
+    assert client.get(f"/jobs/{only_a}", headers=operator).json()["application_status"] is None
     others = client.get("/jobs", headers=headers_b, params={"source": source, "applied": False})
     assert [job["id"] for job in others.json()["jobs"]] == [only_a]
     operator_applied = client.get(

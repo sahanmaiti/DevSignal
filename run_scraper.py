@@ -41,11 +41,6 @@ def main():
     from pipeline.legacy import refuse_legacy
 
     refuse_legacy("run_scraper.py")
-    from notifications.telegram_bot import (
-        send_digest,
-        send_error_alert,
-        send_run_summary,
-    )
     from storage.db_client import db
 
     print()
@@ -97,15 +92,6 @@ def main():
         else:
             print("[DB] No new jobs to insert")
 
-        send_digest(kept_jobs)
-        send_run_summary(
-            jobs_found=sum(len(fetch.jobs) for fetch in fetches if fetch.status == "ok"),
-            jobs_filtered=len(kept_jobs),
-            jobs_new=len(kept_jobs),
-            jobs_stored=inserted,
-            sources=source_counts,
-        )
-
         print()
         print_line("═")
         print(f"  RESULTS: {len(kept_jobs)} jobs from the roster")
@@ -146,7 +132,6 @@ def main():
     except Exception as e:
         errors = str(e)
         print(f"\n[ERROR] {e}")
-        send_error_alert(str(e))
         import traceback
         traceback.print_exc()
         raise

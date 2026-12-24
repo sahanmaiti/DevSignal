@@ -66,20 +66,6 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [720, 420]
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
-        "sendBody": true,
-        "contentType": "json",
-        "body": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: '<b>DevSignal — Pipeline Failed</b>\\n\\n' + $json.error_message.slice(0, 500), parse_mode: 'HTML' }) }}"
-      },
-      "id": "telegram-error",
-      "name": "Telegram Error Alert",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [960, 420]
     }
   ],
   "connections": {
@@ -92,11 +78,6 @@
       "main": [
         [{ "node": "Log Success",   "type": "main", "index": 0 }],
         [{ "node": "Parse Error",   "type": "main", "index": 0 }]
-      ]
-    },
-    "Parse Error": {
-      "main": [
-        [{ "node": "Telegram Error Alert", "type": "main", "index": 0 }]
       ]
     }
   },
