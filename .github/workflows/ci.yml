@@ -70,6 +70,8 @@ jobs:
         with:
           persist-credentials: false
       - run: xcodebuild -version
+      # Starts the simulator service. Without it xcodebuild can find no devices.
+      - run: xcrun simctl list devices available
       - run: >-
           xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj
           -scheme DevSignal -destination 'platform=iOS Simulator,name=iPhone 17'
