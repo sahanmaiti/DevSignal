@@ -133,6 +133,7 @@ struct DiscoverPlaceholderRow: View {
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct AttributeRow: View {
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth = 80.0
     let icon: String
     let label: String
     let value: String
@@ -146,8 +147,8 @@ struct AttributeRow: View {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(width: 80, alignment: .leading)
-            Text(value)
+                .frame(width: labelWidth, alignment: .leading)
+            Text(value.isEmpty ? "Not specified" : value)
                 .font(.subheadline)
                 .fontWeight(.medium)
             Spacer()

@@ -64,7 +64,7 @@ struct OnboardingView: View {
                 .foregroundStyle(.primary)
                 .padding(.bottom, 8)
 
-            Text("Your personal iOS internship radar.\nPowered by AI, runs every 12 hours.")
+            Text("Your personal iOS job radar.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -73,14 +73,14 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 FeatureRow(icon: "magnifyingglass", color: .blue,
-                           title: "13+ Job Sources",
-                           subtitle: "RemoteOK, HackerNews, YC, Wellfound & more")
+                           title: "Remote Job Boards",
+                           subtitle: "RemoteOK and We Work Remotely")
                 FeatureRow(icon: "brain", color: .purple,
-                           title: "AI Scoring",
-                           subtitle: "Every job scored 0-100 across 8 factors")
+                           title: "Job Scoring",
+                           subtitle: "Every job scored 0-100 across 6 factors")
                 FeatureRow(icon: "envelope.fill", color: .indigo,
-                           title: "Recruiter Outreach",
-                           subtitle: "Personalised messages generated for you")
+                           title: "Outreach Drafts",
+                           subtitle: "A starting point to review and edit")
                 FeatureRow(icon: "checklist", color: .green,
                            title: "Application Tracker",
                            subtitle: "Kanban board to track every stage")
@@ -161,7 +161,7 @@ struct OnboardingView: View {
                                 .stroke(Color.indigo.opacity(0.3), lineWidth: 1)
                         )
 
-                    Text("Use your Mac's local IP (e.g. 192.168.x.x) for a real device, or 127.0.0.1 for the Simulator.")
+                    Text("Use your server's https address. http://127.0.0.1:8000 works only in the Simulator.")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }

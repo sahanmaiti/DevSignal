@@ -1,8 +1,7 @@
-"""Database lease, per-source checkpoint, and suppressed outbox key.
+"""Database lease and per-source checkpoint.
 
 One row in pipeline_runs is the only coordination for a slot. The fencing
-token is checked in the same transaction as job writes. A suppressed outbox
-row is not sendable.
+token is checked in the same transaction as job writes.
 """
 
 from __future__ import annotations
@@ -20,20 +19,10 @@ from scrapers.outcome import SourceFetch
 
 MAX_ATTEMPTS = 3
 TERMINAL_STATUSES = {"succeeded", "partial", "failed", "empty", "skipped"}
-OUTBOX_CHANNEL = "telegram"
-OUTBOX_DESTINATION = "none"
-OUTBOX_DESTINATION_CONFIGURED = "configured"
-OUTBOX_KIND = "digest"
-OUTBOX_STATE = "suppressed"
 
 
 class LeaseLost(RuntimeError):
     """The fencing token no longer matches. The transaction rolls back."""
-
-
-def outbox_sendable(state: str) -> bool:
-    """Day 6 may send a held row. Suppressed, sent, and ambiguous rows stay put."""
-    return state == "held"
 
 
 def _aware(value: datetime) -> datetime:
@@ -419,165 +408,17 @@ class PipelineStore:
                 if not self._touch(cur, run_id, token, expires, now, "scored", checkpoint):
                     raise LeaseLost("fencing token lost")
 
-    def stage_outbox(
-        self,
-        run_id: str,
-        token: int,
-        *,
-        pipeline: str,
-        slot: datetime,
-        destination: str,
-        state: str,
-        payload: dict,
-        now: datetime,
-        ttl_seconds: int,
-    ) -> None:
-        now = _aware(now)
-        slot = _aware(slot)
-        expires = now + timedelta(seconds=ttl_seconds)
-        with self.db.get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT status, fencing_token, checkpoint
-                    FROM pipeline_runs
-                    WHERE id = %s::uuid
-                    FOR UPDATE
-                    """,
-                    (run_id,),
-                )
-                locked = cur.fetchone()
-                if locked is None or locked[1] != token or locked[0] != "running":
-                    raise LeaseLost("fencing token lost")
-                self._insert_outbox(cur, pipeline, slot, destination, state, payload)
-                checkpoint = _load_json(locked[2]) or {"sources": {}}
-                if not self._touch(cur, run_id, token, expires, now, "notify", checkpoint):
-                    raise LeaseLost("fencing token lost")
-
-    def read_outbox(self, pipeline: str, slot: datetime, destination: str) -> dict | None:
-        slot = _aware(slot)
-        with self.db.get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT state, attempt, payload
-                    FROM notification_outbox
-                    WHERE pipeline = %s
-                      AND slot = %s
-                      AND channel = %s
-                      AND destination = %s
-                      AND kind = %s
-                    """,
-                    (pipeline, slot, OUTBOX_CHANNEL, destination, OUTBOX_KIND),
-                )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        return {
-            "attempt": row[1],
-            "payload": _load_json(row[2]) or {},
-            "state": row[0],
-        }
-
-    def claim_outbox(self, pipeline: str, slot: datetime, destination: str) -> dict | None:
-        slot = _aware(slot)
-        with self.db.get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE notification_outbox
-                    SET state = 'sending',
-                        attempt = attempt + 1
-                    WHERE pipeline = %s
-                      AND slot = %s
-                      AND channel = %s
-                      AND destination = %s
-                      AND kind = %s
-                      AND state = 'held'
-                    RETURNING attempt, payload
-                    """,
-                    (pipeline, slot, OUTBOX_CHANNEL, destination, OUTBOX_KIND),
-                )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        return {"attempt": row[0], "payload": _load_json(row[1]) or {}}
-
-    def record_outbox(
-        self,
-        pipeline: str,
-        slot: datetime,
-        destination: str,
-        *,
-        state: str,
-        reason: str,
-        message_id: str = "",
-    ) -> bool:
-        slot = _aware(slot)
-        with self.db.get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT payload
-                    FROM notification_outbox
-                    WHERE pipeline = %s
-                      AND slot = %s
-                      AND channel = %s
-                      AND destination = %s
-                      AND kind = %s
-                      AND state = 'sending'
-                    FOR UPDATE
-                    """,
-                    (pipeline, slot, OUTBOX_CHANNEL, destination, OUTBOX_KIND),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    return False
-                payload = _load_json(row[0]) or {}
-                payload["reason"] = reason
-                if message_id:
-                    payload["message_id"] = str(message_id)
-                cur.execute(
-                    """
-                    UPDATE notification_outbox
-                    SET state = %s,
-                        payload = %s
-                    WHERE pipeline = %s
-                      AND slot = %s
-                      AND channel = %s
-                      AND destination = %s
-                      AND kind = %s
-                      AND state = 'sending'
-                    """,
-                    (
-                        state,
-                        Json(payload),
-                        pipeline,
-                        slot,
-                        OUTBOX_CHANNEL,
-                        destination,
-                        OUTBOX_KIND,
-                    ),
-                )
-                return cur.rowcount == 1
-
     def finish(
         self,
         run_id: str,
         token: int,
         *,
-        pipeline: str,
-        slot: datetime,
         status: str,
         summary: dict,
         error_code: str,
         now: datetime,
-        outbox_state: str = OUTBOX_STATE,
-        outbox_destination: str = OUTBOX_DESTINATION,
-        outbox_payload: dict | None = None,
     ) -> None:
         now = _aware(now)
-        slot = _aware(slot)
         with self.db.get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -597,14 +438,6 @@ class PipelineStore:
                 )
                 if cur.rowcount != 1:
                     raise LeaseLost("fencing token lost")
-                self._insert_outbox(
-                    cur,
-                    pipeline,
-                    slot,
-                    outbox_destination,
-                    outbox_state,
-                    outbox_payload if outbox_payload is not None else {"reason": ""},
-                )
 
     def read_status(self, run_id: str) -> dict | None:
         try:
@@ -626,28 +459,6 @@ class PipelineStore:
             return None
         summary = _load_json(row["summary"]) or {}
         return {"status": row["status"], "result": summary.get("result")}
-
-    def _insert_outbox(self, cur, pipeline, slot, destination, state, payload) -> None:
-        cur.execute(
-            """
-            INSERT INTO notification_outbox (
-                pipeline, slot, channel, destination, kind,
-                state, payload, attempt
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 0)
-            ON CONFLICT (pipeline, slot, channel, destination, kind)
-            DO NOTHING
-            """,
-            (
-                pipeline,
-                slot,
-                OUTBOX_CHANNEL,
-                destination,
-                OUTBOX_KIND,
-                state,
-                Json(payload or {}),
-            ),
-        )
 
     def _write_source(self, cur, run_id: str, record: dict) -> None:
         cur.execute(

@@ -58,6 +58,26 @@ final class CachedStats {
     }
 }
 
+/// The shortlist. It lives only on this device, so disconnecting keeps it.
+@Model
+final class SavedJob {
+    @Attribute(.unique) var rowId: String
+    var scope: String
+    var jsonData: Data
+    var savedAt: Date
+
+    init(scope: String, jobId: String, jsonData: Data) {
+        self.rowId = Self.rowId(scope: scope, jobId: jobId)
+        self.scope = scope
+        self.jsonData = jsonData
+        self.savedAt = Date()
+    }
+
+    static func rowId(scope: String, jobId: String) -> String {
+        scope + "\u{1e}" + jobId
+    }
+}
+
 @MainActor
 final class JobCache {
     static let shared = JobCache(inMemory: false)
@@ -65,9 +85,9 @@ final class JobCache {
     private var container: ModelContainer?
     private let ttl: TimeInterval = 24 * 60 * 60
 
-    init(inMemory: Bool) {
+    init(inMemory: Bool, url: URL? = nil) {
         do {
-            let schema = Schema([CachedJob.self, CachedStats.self])
+            let schema = Schema([CachedJob.self, CachedStats.self, SavedJob.self])
             let configuration: ModelConfiguration
             if inMemory {
                 configuration = ModelConfiguration(
@@ -77,7 +97,7 @@ final class JobCache {
                     cloudKitDatabase: .none
                 )
             } else {
-                let url = try Self.storeURL()
+                let url = try url ?? Self.storeURL()
                 configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
             }
             container = try ModelContainer(for: schema, configurations: configuration)
@@ -160,6 +180,40 @@ final class JobCache {
         }
         let isStale = now.timeIntervalSince(row.cachedAt) > ttl
         return CachedStatsRead(stats: stats, cachedAt: row.cachedAt, isStale: isStale)
+    }
+
+    func isSaved(jobId: String, scope: String) -> Bool {
+        guard let container else { return false }
+        return savedRow(jobId: jobId, scope: scope, context: ModelContext(container)) != nil
+    }
+
+    /// Returns whether the job is saved afterwards, so a failed write is not shown as a success.
+    func setSaved(_ saved: Bool, job: Job, scope: String) -> Bool {
+        guard let container, !scope.isEmpty else { return false }
+        let context = ModelContext(container)
+        let row = savedRow(jobId: job.id, scope: scope, context: context)
+        if saved, row == nil, let data = try? JSONEncoder().encode(job) {
+            context.insert(SavedJob(scope: scope, jobId: job.id, jsonData: data))
+        } else if !saved, let row {
+            context.delete(row)
+        }
+        try? context.save()
+        return isSaved(jobId: job.id, scope: scope)
+    }
+
+    func savedJobs(scope: String) -> [Job] {
+        guard let container, !scope.isEmpty else { return [] }
+        let descriptor = FetchDescriptor<SavedJob>(
+            predicate: #Predicate { $0.scope == scope },
+            sortBy: [SortDescriptor(\.savedAt, order: .reverse)]
+        )
+        let rows = (try? ModelContext(container).fetch(descriptor)) ?? []
+        return rows.compactMap { try? JSONDecoder().decode(Job.self, from: $0.jsonData) }
+    }
+
+    private func savedRow(jobId: String, scope: String, context: ModelContext) -> SavedJob? {
+        let rowId = SavedJob.rowId(scope: scope, jobId: jobId)
+        return try? context.fetch(FetchDescriptor<SavedJob>(predicate: #Predicate { $0.rowId == rowId })).first
     }
 
     func purge(scope: String) {

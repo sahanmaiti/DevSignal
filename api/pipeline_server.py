@@ -137,7 +137,7 @@ def status(x_api_key: str | None = Header(default=None)):
 def run_pipeline(x_api_key: str | None = Header(default=None)):
     """
     Runs the full DevSignal pipeline:
-    scrape → score → enrich → Telegram notify
+    scrape → score → enrich
 
     Returns when the pipeline completes (or fails).
     n8n should set a request timeout of at least 30 minutes.

@@ -1,6 +1,6 @@
 # Security policy
 
-Use a private, trusted deployment. Shared jobs, recruiter contacts, application notes, pipeline output and provider quotas are accessible across accounts. Registration and device submission are public routes. A compiled mobile key can be recovered. Restrict access at the network or gateway boundary. See [self-hosting](docs/SELF_HOSTING.md).
+Use a private, trusted deployment. Listings are shared between accounts. Applications and notes are visible only to the account that wrote them. Registration and device enrollment are closed, and the operator creates each client. The app contains no built-in key and stores its client key in the Keychain. The pipeline key is an operator credential and must stay off the phone. See [self-hosting](docs/SELF_HOSTING.md).
 
 ## Report privately
 

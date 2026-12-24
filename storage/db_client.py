@@ -278,29 +278,8 @@ class DBClient:
             with conn.cursor() as cur:
                 cur.execute(sql, params)
 
-    def update_application_legacy(self, job_id: int, applied: bool,
-                                response_status: str = "",
-                                interview_stage: str = "") -> None:
-        """
-        Updates application tracking columns on the jobs table directly.
-        Used by the Streamlit dashboard.
-
-        NOTE: For the iOS API layer, prefer the applications table via
-        upsert_application() — the sync trigger keeps jobs in sync automatically.
-        """
-        sql = """
-            UPDATE jobs
-            SET applied          = %s,
-                response_status  = %s,
-                interview_stage  = %s
-            WHERE id = %s
-        """
-        with self.get_conn() as conn:
-            with conn.cursor() as cur:
-                cur.execute(sql, (applied, response_status, interview_stage, job_id))
-
     # ─────────────────────────────────────────────────────────────────────
-    # READ METHODS — scraper pipeline + Streamlit
+    # READ METHODS — scraper pipeline
     # ─────────────────────────────────────────────────────────────────────
 
     def get_unscored_jobs(self) -> list:
@@ -318,27 +297,6 @@ class DBClient:
                 cursor_factory=psycopg2.extras.RealDictCursor
             ) as cur:
                 cur.execute(sql)
-                return [dict(row) for row in cur.fetchall()]
-
-    def get_top_opportunities(self, min_score: int = 45,
-                            limit: int = 5) -> list:
-        """Returns top N scoring jobs from the last 12 hours for the Telegram digest."""
-        sql = """
-            SELECT
-                id, company, role, location, remote, visa_sponsorship,
-                opportunity_score, recruiter_name, linkedin_profile,
-                apply_link, outreach_message, date_found, job_source
-            FROM jobs
-            WHERE opportunity_score >= %s
-            AND date_found >= NOW() - INTERVAL '12 hours'
-            ORDER BY opportunity_score DESC
-            LIMIT %s
-        """
-        with self.get_conn() as conn:
-            with conn.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cur:
-                cur.execute(sql, (min_score, limit))
                 return [dict(row) for row in cur.fetchall()]
 
     def get_all_opportunities(self, min_score: int = 0,
@@ -516,15 +474,21 @@ class DBClient:
 
         return " AND ".join(conditions), params
 
+    # One parameter: the caller's user id. NULL (the operator) matches no row.
+    _CALLER_STAGE = """(
+        SELECT a.stage FROM applications a
+        WHERE a.job_id = jobs.id AND a.user_id = %s::uuid
+    ) AS application_status"""
+
     def get_jobs_filtered(self, filters: dict,
                     limit: int = 26, offset: int = 0) -> list:
         where_clause, params = self._listing_clause(filters)
-        params = [*params, limit, offset]
+        params = [filters.get("owner_id"), *params, limit, offset]
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
             cursor.execute(
                 f"""
-                SELECT *
+                SELECT *, {self._CALLER_STAGE}
                 FROM jobs
                 WHERE {where_clause}
                 ORDER BY date_found DESC, opportunity_score DESC, id DESC
@@ -546,11 +510,14 @@ class DBClient:
             )
             return cursor.fetchone()[0]
 
-    def get_job_by_id(self, job_id: int) -> dict | None:
-        """Returns a job by its integer primary key."""
+    def get_job_by_id(self, job_id: int, user_id: str | None = None) -> dict | None:
+        """Returns a job by its integer primary key, with that user's stage."""
         with self.get_conn() as conn:
             cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-            cursor.execute("SELECT * FROM jobs WHERE id = %s", (job_id,))
+            cursor.execute(
+                f"SELECT *, {self._CALLER_STAGE} FROM jobs WHERE id = %s",
+                (user_id, job_id),
+            )
             row = cursor.fetchone()
             return dict(row) if row else None
 
@@ -741,13 +708,12 @@ class DBClient:
 
             # ── Last pipeline run ─────────────────────────────────────────
             cursor.execute("""
-                SELECT started_at
-                FROM scrape_runs
-                ORDER BY started_at DESC
-                LIMIT 1
+                SELECT GREATEST(
+                    (SELECT MAX(started_at) FROM scrape_runs),
+                    (SELECT MAX(finished_at) FROM pipeline_runs)
+                ) AS last_run
             """)
-            last_run_row = cursor.fetchone()
-            last_run = last_run_row["started_at"] if last_run_row else None
+            last_run = cursor.fetchone()["last_run"]
 
             return {
                 "total_jobs":         agg.get("total_jobs", 0),

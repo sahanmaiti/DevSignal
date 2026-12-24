@@ -439,7 +439,7 @@ struct SourceRow: View {
     }
 
     private var displayName: String {
-        switch source.source {
+        switch source.source.lowercased() {
         case "remoteok":       return "RemoteOK"
         case "hackernews":     return "HackerNews"
         case "yc":             return "YC Startups"

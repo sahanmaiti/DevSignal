@@ -1,12 +1,12 @@
 # Pipeline command
 
-The pilot command is the only path that should load sources, rank them, and optionally send one digest. It does not enrich. Gate 3 stays open. Hosted cutover stays blocked.
+The pilot command is the only path that should load sources and rank them. It does not enrich or send messages. Gate 3 stays open. Hosted cutover stays blocked.
 
 ```sh
-python -m pipeline run --fixture --no-notify
+python -m pipeline run --fixture
 ```
 
-Pass exactly one of `--no-notify` and `--notify`. Neither or both exits 2 and does not claim a slot. `--fixture` reads the checked-in RemoteOK and We Work Remotely fixtures through an injected transport. It does not open a socket. `--fixture-case` selects `ok` (the default), `empty`, `partial`, or `failed`.
+`--fixture` reads the checked-in RemoteOK and We Work Remotely fixtures through an injected transport. It does not open a socket. `--fixture-case` selects `ok` (the default), `empty`, `partial`, or `failed`.
 
 Omit `--fixture` and the command calls the pilot roster. Both `live` flags are false, so the result is `empty` with `live_disabled` and no request is made.
 
@@ -18,7 +18,7 @@ The lease is a row in `pipeline_runs`. Each claim or takeover increments a fenci
 
 The heartbeat is the lease renewal on each source commit and before a model call. The default lifetime is 120 seconds. Each source has a 90-second budget and the run has a 300-second budget. A budget miss is recorded as `timeout` and does not expire stored jobs.
 
-SIGTERM sets a stop flag. The source transaction already in progress finishes or rolls back. The run is then `interrupted`, the outbox is not written, and `--resume` continues from sources already marked loaded. Scoring runs only after the source loop finishes.
+SIGTERM sets a stop flag. The source transaction already in progress finishes or rolls back. The run is then `interrupted`, and `--resume` continues from sources already marked loaded. Scoring runs only after the source loop finishes.
 
 ## Results
 
@@ -34,14 +34,6 @@ Groq is called only when `GROQ_API_KEY` and `GROQ_MODEL` are both set. There is 
 
 The explanation is stored on `score_explanation`. The draft is a separate template in `draft_text`: `Review before sending.`, the role, the company, and an http(s) listing URL. `draft_status` is `reviewable` or `absent`. Recruiter name, email, and LinkedIn are not copied into it. `outreach_message` is left unchanged.
 
-## Delivery
-
-Each finished run has one `notification_outbox` row for pipeline, slot, channel `telegram`, and kind `digest`. An interrupted run has none.
-
-`--no-notify` uses destination `none` and state `suppressed`. That state is not sendable. `--notify` without `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` does the same and sets reason `not_configured`. No request is made.
-
-`--notify` with both settings uses destination `configured`. The row starts `held`, is claimed as `sending`, and then becomes `sent`, `ambiguous`, or `failed`. `sent` stores the Telegram message id in the payload. A timeout or a lost connection becomes `ambiguous` and is never posted again. A later process that finds `sending` marks it `ambiguous` without posting. A 429 waits once inside that claim when the retry fits the run deadline. The digest is one message with the company, role, score, source, and listing link. It does not include the draft or a contact. The chat id is not stored.
-
 ## Standby
 
 Do not run these beside the pilot command, and do not activate the n8n workflow:
@@ -55,4 +47,4 @@ Do not run these beside the pilot command, and do not activate the n8n workflow:
 
 Each exits unless `DEVSIGNAL_LEGACY_PIPELINE=1`. That switch is the private rollback path. It is not set on the API. `POST /run-pipeline` returns 410 for an operator and 403 for a client. It does not enqueue Redis work and it does not start a subprocess. Redis remains the API statistics cache. `GET /pipeline/status/{job_id}` reads `pipeline_runs` and returns the status plus the result class.
 
-`scrape_runs` is the legacy log. The new command does not write it, and `/stats` still reads that table for `pipeline_last_run`.
+`scrape_runs` is the legacy log. The new command does not write it. `/stats` reports the later of that table and `pipeline_runs` as `pipeline_last_run`.

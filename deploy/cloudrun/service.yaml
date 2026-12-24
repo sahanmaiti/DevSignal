@@ -40,10 +40,6 @@ spec:
               value: ""
             - name: GROQ_MODEL
               value: ""
-            - name: TELEGRAM_BOT_TOKEN
-              value: ""
-            - name: TELEGRAM_CHAT_ID
-              value: ""
             - name: PYTHON_DOTENV_DISABLED
               value: "1"
             - name: DATABASE_URL

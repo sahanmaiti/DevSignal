@@ -14,10 +14,11 @@
 import SwiftUI
 
 struct ScoreBadge: View {
-    let score: Int
+    let score: Int?
     
     // Color changes based on score range
     private var badgeColor: Color {
+        guard let score else { return .gray }
         switch score {
         case 80...100: return .green
         case 60..<80:  return Color(red: 0.6, green: 0.8, blue: 0.2)  // yellow-green
@@ -27,12 +28,13 @@ struct ScoreBadge: View {
     }
     
     var body: some View {
-        Text("\(score)")
+        Text(score.map(String.init) ?? "–")
             .font(.system(size: 14, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .frame(width: 40, height: 40)
             .background(badgeColor)
             .clipShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityLabel(score.map { "Score \($0) of 100" } ?? "Not scored")
     }
 }
 

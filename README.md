@@ -47,7 +47,8 @@ An empty database returns an empty jobs array. Only scored listings appear. Stop
 
 | Goal | Guide |
 | --- | --- |
-| Collect real listings, start the worker, connect the iOS app or operate a private instance | [Self-hosting](docs/SELF_HOSTING.md) |
+| Run the pipeline, connect the iPhone app or operate a private instance | [Self-hosting](docs/SELF_HOSTING.md) |
+| Deploy the backend to Cloud Run and Supabase | [Staging](docs/STAGING.md) |
 | Build a client or diagnose a request | [API reference](docs/API.md) |
 | Trace a listing from a scraper to the app | [Architecture and data flow](docs/ARCHITECTURE.md) |
 | Run tests, reproduce bugs or propose changes | [Contributing](CONTRIBUTING.md) and [conduct](CODE_OF_CONDUCT.md) |

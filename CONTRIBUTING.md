@@ -37,13 +37,13 @@ xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj -scheme DevSignal \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=- test
 ```
 
-Leave signing on, because the Keychain tests fail without it. The tests cover connection, caching, decoding and Discover races. For UI changes, also report the simulator, OS, screens exercised and any untested paths.
+Leave signing on, because the Keychain tests fail without it. The tests cover connection, caching, decoding, the tracker and Discover races. For UI changes, also report the simulator, OS, screens exercised and any untested paths.
 
 ## Submit a change
 
 1. Fork, branch from current main and keep one problem per PR. Link the issue or explain the motivating example.
 2. Follow neighboring code. Preserve stored hashes, API field names and Swift decoding compatibility. Add a regression case when behavior changes. For scrapers, mock provider responses and document rate limits and terms. For schema changes follow [migration guidance](docs/MIGRATIONS.md).
-3. Run relevant checks, inspect `git diff --cached` and use `git diff --check`. Remove local AppConfig edits, credentials, real listings, personal data and raw logs. Update affected guides and the [unreleased section](CHANGELOG.md).
+3. Run relevant checks, inspect `git diff --cached` and use `git diff --check`. Remove credentials, real listings, personal data and raw logs. Update affected guides and the [unreleased section](CHANGELOG.md).
 4. Open a draft for early feedback. Include verification commands, gaps, screenshots for UI changes and any operational or compatibility impact. Explain dependency additions.
 
 Maintainers triage by impact and reproducibility, link duplicates and explain scope decisions. Reviewers check data handling, compatibility and tests. A maintainer decides whether to merge, requests another reviewer for sensitive changes when available and records unresolved risks. Release steps are in the [maintainer guide](docs/RELEASING.md).

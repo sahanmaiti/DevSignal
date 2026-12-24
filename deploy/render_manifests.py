@@ -22,8 +22,6 @@ SECRET_ENV_NAMES = (
     "JWT_SECRET",
     "PIPELINE_API_KEY",
     "POSTGRES_PASSWORD",
-    "TELEGRAM_BOT_TOKEN",
-    "TELEGRAM_CHAT_ID",
 )
 SECRET_MARKERS = ("postgresql://", "postgres://", "-----BEGIN")
 

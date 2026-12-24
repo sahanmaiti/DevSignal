@@ -3,7 +3,6 @@
 // PURPOSE:
 //   Full detail screen for a single job.
 //   Enhanced in Phase 4 with:
-//     - Description section (fetched from full job record)
 //     - "View Outreach Message" button → opens OutreachDetailSheet
 //     - Animated score bars
 //     - Apply confirmation feedback
@@ -11,17 +10,28 @@
 import SwiftUI
 
 struct JobDetailView: View {
-    let job: Job
+    // Score columns grow with the text size
+    @ScaledMetric(relativeTo: .caption) private var factorLabelWidth = 88.0
+    @ScaledMetric(relativeTo: .caption) private var factorValueWidth = 28.0
+    private let initialJob: Job
 
-    // We fetch the full job record again to get description
-    // (the list endpoint omits it to keep payloads small)
-    @State private var fullJob: Job? = nil
+    // Lists and the shortlist can be out of date, so the record is read again.
+    @State private var freshJob: Job? = nil
     @State private var outreach: OutreachMessage? = nil
-    @State private var isLoadingDetail = false
+    @State private var refreshFailed = false
+    @State private var isSaved = false
     @State private var isApplying = false
     @State private var applied = false
     @State private var applyError: String? = nil
     @State private var showOutreachSheet = false
+    @Environment(AppEnvironment.self) private var env
+
+    init(job: Job) {
+        initialJob = job
+    }
+
+    private var job: Job { freshJob ?? initialJob }
+    private var isApplied: Bool { applied || job.isApplied }
 
     var body: some View {
         ScrollView {
@@ -33,6 +43,23 @@ struct JobDetailView: View {
                 // ── Quick actions ─────────────────────────────────────────
                 quickActionsRow
 
+                if let applyError {
+                    Label(applyError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+
+                if refreshFailed {
+                    HStack {
+                        Text("Couldn't refresh this job. Details may be out of date.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Retry") { Task { await loadDetail() } }
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
+
                 // ── Score breakdown ───────────────────────────────────────
                 if let breakdown = job.scoreBreakdown {
                     scoreBreakdownSection(breakdown: breakdown)
@@ -40,9 +67,6 @@ struct JobDetailView: View {
 
                 // ── Job attributes ────────────────────────────────────────
                 attributesSection
-
-                // ── Description (loaded async) ────────────────────────────
-                descriptionSection
 
                 // ── Outreach preview ──────────────────────────────────────
                 if let outreach, outreach.hasContent {
@@ -53,7 +77,18 @@ struct JobDetailView: View {
         }
         .navigationTitle(job.company ?? "Unknown Company")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    isSaved = JobCache.shared.setSaved(!isSaved, job: job, scope: env.cacheScope)
+                } label: {
+                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                }
+                .accessibilityLabel(isSaved ? "Remove from saved jobs" : "Save job")
+            }
+        }
         .task {
+            isSaved = JobCache.shared.isSaved(jobId: initialJob.id, scope: env.cacheScope)
             await loadDetail()
         }
         .sheet(isPresented: $showOutreachSheet) {
@@ -64,6 +99,16 @@ struct JobDetailView: View {
     }
 
     // ── Header ────────────────────────────────────────────────────────────
+
+    @ViewBuilder private var headerPills: some View {
+        if job.isRemote == true {
+            DiscoverView.PillBadge(text: "Remote", color: .green)
+        }
+        if job.visaSponsorship == true {
+            DiscoverView.PillBadge(text: "Visa", color: .blue)
+        }
+        DiscoverView.PillBadge(text: job.sourceDisplay, color: .indigo)
+    }
 
     private var headerSection: some View {
         HStack(spacing: 16) {
@@ -80,21 +125,16 @@ struct JobDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                HStack(spacing: 6) {
-                    if job.isRemote == true {
-                        DiscoverView.PillBadge(text: "Remote", color: .green)
-                    }
-                    if job.visaSponsorship == true {
-                        DiscoverView.PillBadge(text: "Visa", color: .blue)
-                    }
-                    DiscoverView.PillBadge(text: job.sourceDisplay, color: .indigo)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { headerPills }
+                    VStack(alignment: .leading, spacing: 4) { headerPills }
                 }
             }
 
             Spacer()
 
             VStack(spacing: 4) {
-                ScoreBadge(score: job.displayScore)
+                ScoreBadge(score: job.score)
                 Text("score")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -118,25 +158,25 @@ struct JobDetailView: View {
                     if isApplying {
                         ProgressView().tint(.white).scaleEffect(0.8)
                     } else {
-                        Image(systemName: applied || job.isApplied ? "checkmark.circle.fill" : "paperplane.fill")
+                        Image(systemName: isApplied ? "checkmark.circle.fill" : "paperplane.fill")
                     }
-                    Text(applied || job.isApplied ? "Applied" : "Apply")
+                    Text(isApplied ? "Applied" : "Mark Applied")
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-                .background(applied || job.isApplied ? Color.green : Color.indigo)
+                .background(isApplied ? Color.green : Color.indigo)
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .disabled(isApplying || applied || job.isApplied)
+            .disabled(isApplying || isApplied)
 
             // Open in Safari
-            if let url = URL(string: job.url) {
+            if let url = job.listingURL {
                 Link(destination: url) {
                     HStack(spacing: 6) {
                         Image(systemName: "safari")
-                        Text("Open")
+                        Text("Open Listing")
                             .fontWeight(.semibold)
                     }
                     .frame(maxWidth: .infinity)
@@ -155,7 +195,7 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
 
             HStack {
-                Text("AI Score Breakdown")
+                Text("Score Breakdown")
                     .font(.headline)
                 Spacer()
                 Text("\(job.displayScore) / 100")
@@ -164,12 +204,18 @@ struct JobDetailView: View {
                     .foregroundStyle(.indigo)
             }
 
+            if let explanation = job.scoreExplanation, !explanation.isEmpty {
+                Text(explanation)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
             ForEach(breakdown.factors, id: \.name) { factor in
                 HStack(spacing: 10) {
                     Text(factor.name)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(width: 88, alignment: .leading)
+                        .frame(width: factorLabelWidth, alignment: .leading)
 
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -203,7 +249,7 @@ struct JobDetailView: View {
                         .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundStyle(factor.points > 0 ? Color.indigo : Color.secondary)
-                        .frame(width: 28, alignment: .trailing)
+                        .frame(width: factorValueWidth, alignment: .trailing)
                 }
             }
         }
@@ -225,7 +271,7 @@ struct JobDetailView: View {
                 AttributeRow(icon: "clock.fill", label: "Posted",
                              value: job.postedAgoText, color: .orange)
                 AttributeRow(icon: "wifi", label: "Remote",
-                             value: job.isRemote == true ? "Yes ✓" : "No", color: .green)
+                             value: job.isRemote.map { $0 ? "Yes ✓" : "No" } ?? "Not specified", color: .green)
                 AttributeRow(icon: "graduationcap.fill", label: "Experience",
                              value: job.experienceRequired ?? "Not specified", color: .blue)
                 AttributeRow(icon: "airplane", label: "Visa",
@@ -244,34 +290,13 @@ struct JobDetailView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
-    // ── Description (async loaded) ────────────────────────────────────────
-
-    @ViewBuilder
-    private var descriptionSection: some View {
-        if isLoadingDetail {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Description")
-                    .font(.headline)
-                ForEach(0..<4, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.secondary.opacity(0.15))
-                        .frame(height: 12)
-                }
-            }
-            .padding(16)
-            .background(Color.dsSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-        }
-        // Description not shown if not available — keeps UI clean
-    }
-
     // ── Outreach preview ──────────────────────────────────────────────────
 
     private func outreachPreviewSection(outreach: OutreachMessage) -> some View {
         VStack(alignment: .leading, spacing: 12) {
 
             HStack {
-                Label("Outreach Ready", systemImage: "envelope.badge.fill")
+                Label("Draft to Review", systemImage: "envelope.badge.fill")
                     .font(.headline)
                     .foregroundStyle(.indigo)
                 Spacer()
@@ -301,7 +326,7 @@ struct JobDetailView: View {
             Button {
                 showOutreachSheet = true
             } label: {
-                Label("View Full Message", systemImage: "envelope.open.fill")
+                Label("Review Draft", systemImage: "envelope.open.fill")
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(Color.indigo.opacity(0.1))
@@ -317,16 +342,17 @@ struct JobDetailView: View {
     // ── Async actions ─────────────────────────────────────────────────────
 
     private func loadDetail() async {
-        isLoadingDetail = true
-
-        // Fetch outreach concurrently alongside anything else
+        refreshFailed = false
+        async let jobResult = APIClient.shared.fetchJob(id: initialJob.id)
+        async let outreachResult = APIClient.shared.fetchOutreach(jobId: initialJob.id)
         do {
-            outreach = try await APIClient.shared.fetchOutreach(jobId: job.id)
+            freshJob = try await jobResult
+            outreach = try await outreachResult
+        } catch APIError.cancelled {
+            return
         } catch {
-            // Outreach not available — just hide the section, don't show error
+            refreshFailed = true
         }
-
-        isLoadingDetail = false
     }
 
     private func markApplied() async {
@@ -347,7 +373,7 @@ struct JobDetailView: View {
 // ─────────────────────────────────────────────────────────────────────────────
 // OUTREACH DETAIL SHEET
 // Full-screen sheet showing the outreach message with copy + edit.
-// Opened from the "View Full Message" button in JobDetailView.
+// Opened from the "Review Draft" button in JobDetailView.
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct OutreachDetailSheet: View {
@@ -381,7 +407,7 @@ struct OutreachDetailSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        ScoreBadge(score: job.displayScore)
+                        ScoreBadge(score: job.score)
                     }
                     .padding(16)
                     .background(Color.dsSurface)
@@ -408,7 +434,7 @@ struct OutreachDetailSheet: View {
                     } label: {
                         HStack {
                             Image(systemName: copied ? "checkmark.circle.fill" : "doc.on.doc.fill")
-                            Text(copied ? "Copied to clipboard!" : "Copy Message")
+                            Text(copied ? "Copied to clipboard!" : "Copy Draft")
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -421,7 +447,7 @@ struct OutreachDetailSheet: View {
                 }
                 .padding(20)
             }
-            .navigationTitle("Outreach Message")
+            .navigationTitle("Outreach Draft")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -445,8 +471,8 @@ struct OutreachDetailSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.primary)
             }
-            if let email = outreach.recruiterEmail {
-                Link(destination: URL(string: "mailto:\(email)")!) {
+            if let email = outreach.recruiterEmail, let mailto = URL(string: "mailto:\(email)") {
+                Link(destination: mailto) {
                     Label(email, systemImage: "envelope.fill")
                         .font(.subheadline)
                         .foregroundStyle(.blue)

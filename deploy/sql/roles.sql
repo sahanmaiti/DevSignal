@@ -28,7 +28,7 @@ GRANT USAGE ON SCHEMA public TO api_runtime, job_runtime;
 GRANT SELECT ON jobs, pipeline_runs, scrape_runs TO api_runtime;
 GRANT SELECT, INSERT, UPDATE ON applications, users, api_keys TO api_runtime;
 
--- Job writes discovery, scores, drafts, and the outbox. It does not write credentials.
+-- Job writes discovery, scores, and drafts. It does not write credentials.
 GRANT SELECT, INSERT, UPDATE ON jobs TO job_runtime;
 GRANT USAGE, SELECT ON SEQUENCE jobs_id_seq TO job_runtime;
-GRANT SELECT, INSERT, UPDATE ON pipeline_runs, pipeline_source_status, notification_outbox TO job_runtime;
+GRANT SELECT, INSERT, UPDATE ON pipeline_runs, pipeline_source_status TO job_runtime;

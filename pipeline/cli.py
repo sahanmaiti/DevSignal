@@ -1,4 +1,4 @@
-"""Pilot command. Pass --notify to send one digest, or --no-notify to keep it suppressed."""
+"""Pilot command: load the roster, rank new jobs, and record the run."""
 
 from __future__ import annotations
 
@@ -20,18 +20,6 @@ from pipeline.runner import (
 
 def main(argv=None, runner: Runner | None = None) -> int:
     args = _parse(argv)
-    if args.notify and args.no_notify:
-        print(
-            "Refusing to run with both --notify and --no-notify.",
-            file=sys.stderr,
-        )
-        return 2
-    if not args.no_notify and not args.notify:
-        print(
-            "Refusing to run without --no-notify. This command does not send.",
-            file=sys.stderr,
-        )
-        return 2
     if args.fixture_case != "ok":
         args.fixture = True
     if args.fixture and args.mode not in (None, "fixture"):
@@ -64,13 +52,11 @@ def _parse(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--fixture", action="store_true")
-    run.add_argument("--notify", action="store_true")
     run.add_argument(
         "--fixture-case",
         default="ok",
         choices=["ok", "empty", "partial", "failed"],
     )
-    run.add_argument("--no-notify", action="store_true")
     run.add_argument("--mode", choices=["fixture", "manual", "scheduled"])
     run.add_argument("--slot", default=None)
     run.add_argument("--resume", action="store_true")
@@ -97,14 +83,10 @@ def _runner(args) -> Runner:
         fetcher = fixture_fetcher(args.fixture_case)
     else:
         fetcher = live_pilot_fetch
-    from notifications.delivery import build_sender, telegram_ready
     from pipeline.scoring import build_scorer
 
     return Runner(
         store,
         fetcher,
-        notify=args.notify,
         scorer=build_scorer(),
-        sender=build_sender(),
-        notify_ready=telegram_ready,
     )

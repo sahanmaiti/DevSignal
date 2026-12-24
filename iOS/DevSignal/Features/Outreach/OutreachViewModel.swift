@@ -60,7 +60,7 @@ final class OutreachViewModel: ObservableObject, @unchecked Sendable {
             // ── Step 3: pair jobs with outreach, skip jobs with no content.
             // compactMap returns nil for jobs not in outreachMap (no message generated).
             let paired: [JobWithOutreach] = jobs.compactMap { (job: Job) -> JobWithOutreach? in
-                guard let outreach = outreachMap[job.id] else { return nil }
+                guard let outreach = outreachMap[job.id], outreach.hasContent else { return nil }
                 return JobWithOutreach(job: job, outreach: outreach)
             }
 

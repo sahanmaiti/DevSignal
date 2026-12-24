@@ -24,7 +24,6 @@ spec:
                 - run
                 - --mode
                 - scheduled
-                - --no-notify
               resources:
                 limits:
                   cpu: "1"
@@ -41,10 +40,6 @@ spec:
                 - name: GROQ_API_KEY
                   value: ""
                 - name: GROQ_MODEL
-                  value: ""
-                - name: TELEGRAM_BOT_TOKEN
-                  value: ""
-                - name: TELEGRAM_CHAT_ID
                   value: ""
                 - name: PYTHON_DOTENV_DISABLED
                   value: "1"

@@ -35,7 +35,7 @@ docker compose --profile pilot down --remove-orphans >/dev/null 2>&1 || true
 docker volume rm devsignal-pilot_pilot_postgres_data >/dev/null 2>&1 || true
 
 run_fixture() {
-  docker compose run --rm pipeline --fixture --no-notify
+  docker compose run --rm pipeline --fixture
 }
 
 first="$(run_fixture | tail -n 1)"
@@ -48,8 +48,6 @@ first = json.loads(sys.argv[1])
 second = json.loads(sys.argv[2])
 if first["scores"]["requests"] != 0 or second["scores"]["requests"] != 0:
     raise SystemExit("fixture run called the model")
-if first.get("notify") is not False or second.get("notify") is not False:
-    raise SystemExit("fixture run was allowed to notify")
 if second.get("claim") != "skipped":
     raise SystemExit("second fixture run did not keep the slot")
 PY
@@ -62,9 +60,7 @@ docker compose exec -T pilot-db \
   -c "ALTER ROLE api_runtime LOGIN; ALTER ROLE job_runtime LOGIN;" >/dev/null
 
 revision="$(docker compose exec -T pilot-db psql -U radar -d devsignal_mig_pilot -tA -c "SELECT version_num FROM alembic_version")"
-outbox="$(docker compose exec -T pilot-db psql -U radar -d devsignal_mig_pilot -tA -c "SELECT count(*) FROM notification_outbox")"
-test "$revision" = "d2b5_score_draft"
-test "$outbox" = "1"
+test "$revision" = "d2b6_drop_outbox"
 
 docker compose exec -T pilot-db \
   psql -U api_runtime -d devsignal_mig_pilot -v ON_ERROR_STOP=1 \

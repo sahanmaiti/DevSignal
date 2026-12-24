@@ -116,10 +116,7 @@ class Runner:
         run_budget: float = RUN_BUDGET_SECONDS,
         stop: threading.Event | None = None,
         after_source=None,
-        notify: bool = False,
         scorer=None,
-        sender=None,
-        notify_ready=None,
         sleeper=None,
     ):
         self.store = store
@@ -131,10 +128,7 @@ class Runner:
         self.run_budget = run_budget
         self.stop = stop or threading.Event()
         self.after_source = after_source
-        self.notify = notify
         self.scorer = scorer
-        self.sender = sender
-        self.notify_ready = notify_ready or (lambda: False)
         self.sleeper = sleeper or time.sleep
 
     def execute(
@@ -197,7 +191,7 @@ class Runner:
             if self.after_source is not None:
                 self.after_source(spec.name, self.stop)
         if stopped:
-            summary = _summary(pipeline, slot, mode, "interrupted", "stopped", records, False)
+            summary = _summary(pipeline, slot, mode, "interrupted", "stopped", records)
             held = self.store.mark_interrupted(
                 claim.run_id, claim.token, summary, self.clock()
             )
@@ -206,8 +200,7 @@ class Runner:
             return 0, _present(summary, "acquired")
 
         try:
-            counts, listings = self._score(claim.run_id, claim.token, deadline)
-            delivery, payload = self._deliver(pipeline, slot, claim, listings, deadline)
+            counts = self._score(claim.run_id, claim.token, deadline)
         except LeaseLost:
             return 1, _shell(pipeline, slot, mode, "running", "lost")
         result = classify([record["status"] for record in records])
@@ -219,24 +212,16 @@ class Runner:
             result,
             error_code,
             records,
-            True,
-            notify=self.notify,
             scores=counts,
-            delivery=delivery,
         )
         try:
             self.store.finish(
                 claim.run_id,
                 claim.token,
-                pipeline=pipeline,
-                slot=slot,
                 status=result,
                 summary=summary,
                 error_code=error_code,
                 now=self.clock(),
-                outbox_state=delivery["state"],
-                outbox_destination=delivery["destination"],
-                outbox_payload=payload,
             )
         except LeaseLost:
             return 1, _shell(pipeline, slot, mode, "running", "lost")
@@ -257,49 +242,6 @@ class Runner:
             ttl_seconds=self.ttl_seconds,
             sleeper=self.sleeper,
         )
-
-    def _deliver(self, pipeline, slot, claim, listings, deadline):
-        from notifications.delivery import CONFIGURED_DESTINATION, deliver
-        from notifications.digest import format_pilot_digest
-
-        listing_ids = [row["id"] for row in listings]
-        if not self.notify:
-            return (
-                {"destination": "none", "reason": "", "state": "suppressed"},
-                {"listings": listing_ids, "reason": ""},
-            )
-        if not self.notify_ready():
-            return (
-                {"destination": "none", "reason": "not_configured", "state": "suppressed"},
-                {"listings": listing_ids, "reason": "not_configured"},
-            )
-        text = format_pilot_digest(listings)
-        payload = {"listings": listing_ids, "reason": ""}
-        self.store.stage_outbox(
-            claim.run_id,
-            claim.token,
-            pipeline=pipeline,
-            slot=slot,
-            destination=CONFIGURED_DESTINATION,
-            state="held",
-            payload=payload,
-            now=self.clock(),
-            ttl_seconds=self.ttl_seconds,
-        )
-        outcome = deliver(
-            self.store,
-            pipeline=pipeline,
-            slot=slot,
-            destination=CONFIGURED_DESTINATION,
-            text=text,
-            transport=self.sender,
-            clock=self.clock,
-            sleeper=self.sleeper,
-            deadline=deadline,
-        )
-        stored = dict(payload)
-        stored["reason"] = outcome["reason"]
-        return outcome, stored
 
     def _fetch(self, name: str) -> SourceFetch:
         started = self.clock()
@@ -322,42 +264,19 @@ def _summary(
     result,
     error_code,
     records,
-    include_outbox: bool,
     *,
-    notify: bool = False,
     scores: dict | None = None,
-    delivery: dict | None = None,
 ) -> dict:
     body = {
         "error_code": error_code,
         "mode": mode,
-        "notify": notify,
         "pipeline": pipeline,
         "result": result,
         "slot": format_slot(slot),
         "sources": [_public_source(record) for record in records],
     }
-    if include_outbox:
-        current = delivery or {
-            "destination": "none",
-            "reason": "",
-            "state": "suppressed",
-        }
-        body["delivery"] = {"reason": current.get("reason") or "", "state": current["state"]}
-        body["outbox"] = {
-            "channel": "telegram",
-            "destination": current["destination"],
-            "kind": "digest",
-            "state": current["state"],
-        }
-        body["scores"] = scores or {
-            "heuristic": 0,
-            "invalid_output": 0,
-            "model": 0,
-            "provider_error": 0,
-            "replayed": 0,
-            "requests": 0,
-        }
+    if scores is not None:
+        body["scores"] = scores
     return body
 
 
@@ -387,7 +306,6 @@ def _shell(pipeline: str, slot: datetime, mode: str, result: str, claim: str) ->
     return {
         "claim": claim,
         "mode": mode,
-        "notify": False,
         "pipeline": pipeline,
         "result": result,
         "slot": format_slot(slot),
