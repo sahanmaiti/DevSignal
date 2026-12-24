@@ -26,5 +26,6 @@ User-visible and maintainer-facing changes are recorded here from this audit onw
 
 ### Security
 
+- Updated Mako to 1.4.2 for GHSA-5639-2j2p-m4mx, a path traversal that affects Windows.
 - Removed the retired tracked secrets file from the proposed tree, replaced the n8n header literal with a placeholder and removed database URL previews from startup and migration output. Rotate historical credentials separately. Configure private n8n credentials before importing the workflow into service.
 - The legacy pipeline server now requires the same `PIPELINE_API_KEY` as the main service. For the optional YC search fallback, supply an authorized `YC_ALGOLIA_API_KEY`. The primary YC request runs without it.
