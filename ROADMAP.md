@@ -16,7 +16,7 @@ These are proposed priorities with completion criteria. See the [audit](docs/OPE
 - Add a failing fixture for boolean visa filtering against text values, then agree on unknown handling across API and Swift.
 - Unify model and fallback score breakdowns. Decode historical shapes in Swift and test both paths.
 - Exercise Redis outage, enqueue deduplication, status polling and scheduler overlap. Verify what users see when a subprocess fails.
-- Add an XCTest target using the mock client. Cover empty results, expired credentials, cached data and tracker rollback.
+- Extend the XCTest target to cover empty results, expired credentials and tracker rollback.
 - Rehearse fresh and upgraded schemas, document supported starting versions and test restoration. Consolidate legacy entry points only after checking deployments.
 
 ## Later proposals

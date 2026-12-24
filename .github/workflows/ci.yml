@@ -62,7 +62,7 @@ jobs:
       - run: bash scripts/pilot_smoke.sh
 
   ios:
-    name: iOS simulator build
+    name: iOS simulator tests
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -70,7 +70,9 @@ jobs:
         with:
           persist-credentials: false
       - run: xcodebuild -version
+      # Starts the simulator service. Without it xcodebuild can find no devices.
+      - run: xcrun simctl list devices available
       - run: >-
           xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj
-          -scheme DevSignal -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO build
+          -scheme DevSignal -destination 'platform=iOS Simulator,name=iPhone 17'
+          CODE_SIGN_IDENTITY=- test

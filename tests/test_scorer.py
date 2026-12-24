@@ -288,3 +288,49 @@ if __name__ == "__main__":
     test_classifier_parse_false_response()
     test_classifier_parse_invalid_json_falls_back()
     print("All scorer tests passed.")
+
+def test_legacy_runner_saves_every_score():
+    import run_scorer
+
+    saved = []
+
+    class FakeDB:
+        def get_unscored_jobs(self):
+            return [_job(), {**_job(), "id": 8, "remote": "No", "location": "Berlin"}]
+
+        def update_score(self, **row):
+            saved.append(row)
+
+    with patch.object(run_scorer, "DBClient", FakeDB), patch.object(
+        run_scorer, "build_scorer", OpportunityScorer
+    ):
+        run_scorer.score_unscored_jobs()
+
+    assert [row["job_id"] for row in saved] == [7, 8]
+    assert all(row["score"] == sum(row["breakdown"].values()) for row in saved)
+    assert saved[0]["score"] > saved[1]["score"]
+    assert all(row["outreach_message"] for row in saved)
+
+
+def _outreach(reply):
+    from ai import outreach_generator
+
+    with patch.object(outreach_generator, "GROQ_API_KEY", "test-key"), patch.object(
+        outreach_generator, "Groq"
+    ) as groq:
+        create = groq.return_value.chat.completions.create
+        create.return_value.choices[0].message.content = reply
+        return outreach_generator.OutreachGenerator()
+
+
+def test_outreach_default_threshold_comes_from_settings():
+    from config.settings import OUTREACH_MIN_SCORE
+
+    generator = _outreach("Hi there")
+    assert generator.generate(_job(), score=OUTREACH_MIN_SCORE - 1) == ""
+    assert generator.generate(_job(), score=OUTREACH_MIN_SCORE) == "Hi there"
+
+
+def test_outreach_only_truncates_past_the_linkedin_limit():
+    assert _outreach("a" * 250).generate(_job(), score=100) == "a" * 250
+    assert _outreach("a" * 400).generate(_job(), score=100) == "a" * 297 + "..."
