@@ -15,7 +15,14 @@ User-visible and maintainer-facing changes are recorded here from this audit onw
 
 - Documented SQL bootstrap and clarified the missing license file. Owner confirmation is pending.
 - Declared the bcrypt backend already required by Passlib and updated eight Python security pins. The Soup Sieve 4.1.4 upgrade addresses the selector vulnerabilities flagged by dependency review. Advisory triage is tracked in the [audit](docs/OPEN_SOURCE_AUDIT.md).
+- CI runs the iOS tests on a simulator instead of only building the app.
+- Updated Pydantic, PyJWT, python-dotenv, Deprecated and the typing packages. Dependabot now proposes Pydantic and its core together.
 - Compose now publishes PostgreSQL, Redis and n8n on loopback. Review remote access before upgrading. Set `POSTGRES_PASSWORD` consistently with the database role and connection URL. Existing volumes retain their credentials.
+
+### Fixed
+
+- The standby `run_scorer.py` scores jobs again. It called a scorer method that no longer exists.
+- Outreach generation uses the configured minimum score by default and no longer adds an ellipsis to messages that fit the 300-character limit.
 
 ### Security
 

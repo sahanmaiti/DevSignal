@@ -6,7 +6,7 @@ Python 3.12 pipeline and FastAPI service on PostgreSQL 16, with a SwiftUI client
 
 - Backend tests: `.claude/skills/test-db/run.sh [pytest args]`. Do not run bare `pytest`: `config/settings.py` loads `.env`, so tests could reach a real database.
 - iOS build: `xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj -scheme DevSignal -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`
-- iOS tests: the same project and scheme with `-destination 'platform=iOS Simulator,name=<installed iPhone>' test`. Leave signing on: `CODE_SIGNING_ALLOWED=NO` makes the Keychain tests fail with `-34018`. CI only builds the app, so run these locally.
+- iOS tests: the same project and scheme with `-destination 'platform=iOS Simulator,name=<installed iPhone>' test`. Leave signing on: `CODE_SIGNING_ALLOWED=NO` makes the Keychain tests fail with `-34018`. CI runs them on an iPhone 17 simulator.
 - Use `venv/bin/python`. The system Python does not have the project's packages.
 
 ## Rules

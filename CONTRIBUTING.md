@@ -30,14 +30,14 @@ docker stop devsignal-tests
 
 If startup stalls, inspect `docker logs devsignal-tests`. Exit this shell after testing to discard fixture settings. Tests exercise HTTP in process without starting a real queue or calling live providers. The fresh-schema apply test in `tests/test_api.py` must pass, including a repeated submit and a patch. Any failure needs investigation.
 
-For the Swift client, follow [iOS setup](docs/SELF_HOSTING.md#ios-development) and build without signing:
+For the Swift client, follow [iOS setup](docs/SELF_HOSTING.md#ios-development) and run the XCTest target on an installed simulator:
 
 ```sh
 xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj -scheme DevSignal \
-  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=- test
 ```
 
-There is a mock client and an app target. Until XCTest is wired up, report the simulator, OS, screens exercised and any untested paths.
+Leave signing on, because the Keychain tests fail without it. The tests cover connection, caching, decoding and Discover races. For UI changes, also report the simulator, OS, screens exercised and any untested paths.
 
 ## Submit a change
 
