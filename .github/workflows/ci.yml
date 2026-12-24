@@ -46,7 +46,7 @@ jobs:
       - run: python -m pip check
       - run: docker compose config --quiet
       - run: bash -n run_pipeline.sh
-      - run: python -m compileall -q ai api config deploy notifications pipeline processors scrapers storage tests *.py
+      - run: python -m compileall -q ai api config deploy pipeline processors scrapers storage tests *.py
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1 -f storage/schema.sql
       - run: python -m pytest -q -rx tests
@@ -76,3 +76,8 @@ jobs:
           xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj
           -scheme DevSignal -destination 'platform=iOS Simulator,name=iPhone 17'
           CODE_SIGN_IDENTITY=- test
+      - run: >-
+          xcodebuild -project iOS/DevSignal/DevSignal.xcodeproj
+          -scheme DevSignal -configuration Release
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build

@@ -1,4 +1,7 @@
 # DevSignal — Phase 2 Deployment Guide
+
+> **Retired.** The backend now targets Cloud Run and Supabase. Follow [STAGING.md](STAGING.md). This Oracle guide is kept for history and describes parts that no longer exist, including Telegram alerts.
+
 **Oracle Cloud Always Free → Production**
 
 This is a step-by-step runbook. Follow it top to bottom. Each section ends with a verification check — don't move to the next section until it passes.
