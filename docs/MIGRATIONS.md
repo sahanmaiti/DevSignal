@@ -13,7 +13,7 @@ psql -X "$DATABASE_URL" -c '\dt'
 
 ## Supported upgrades
 
-Alembic is pinned (`alembic==1.20.1`, `Mako==1.3.12`). Revisions are raw SQL. There is one head, `d2b5_score_draft`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
+Alembic is pinned (`alembic==1.20.1`, `Mako==1.4.2`). Revisions are raw SQL. There is one head, `d2b5_score_draft`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
 
 | Start | What to run |
 |---|---|
