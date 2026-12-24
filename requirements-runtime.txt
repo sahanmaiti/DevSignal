@@ -25,7 +25,7 @@ psycopg2-binary==2.9.11
 pydantic==2.13.3
 pydantic_core==2.46.3
 PyJWT==2.15.0
-python-dotenv==1.2.2
+python-dotenv==1.2.4
 redis==5.3.1
 requests==2.34.2
 sgmllib3k==1.0.0
