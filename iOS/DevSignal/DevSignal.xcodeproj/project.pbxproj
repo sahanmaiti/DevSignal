@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1D8ISO86010000000000002 /* ISO8601Parsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D8ISO86010000000000001 /* ISO8601Parsing.swift */; };
 		DE1167D72FB8D9A300B27FFA /* AsyncSemaphore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1167D62FB8D9A100B27FFA /* AsyncSemaphore.swift */; };
 		DE7EF7C62FA62E5600F20E35 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7EF7972FA6250900F20E35 /* AppEnvironment.swift */; };
 		DE7EF7F92FA63A8300F20E35 /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7EF7F82FA63A8200F20E35 /* APIError.swift */; };
@@ -22,14 +23,25 @@
 		DE7EF81E2FAA3F4D00F20E35 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7EF81A2FAA350200F20E35 /* SettingsView.swift */; };
 		DE7EF8212FAA40BC00F20E35 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7EF8202FAA40A300F20E35 /* OnboardingView.swift */; };
 		DE7EF8232FAA444B00F20E35 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE7EF8222FAA444B00F20E35 /* AppTheme.swift */; };
-		A1D8ISO86010000000000002 /* ISO8601Parsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D8ISO86010000000000001 /* ISO8601Parsing.swift */; };
 		DEAD834B2FC18529005A3F3E /* AppConfig.swift.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEAD834A2FC18528005A3F3E /* AppConfig.swift.swift */; };
 		DEFDC1EF2FB99FE500E9B9B8 /* APIClientProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFDC1EE2FB99FE300E9B9B8 /* APIClientProtocol.swift */; };
 		DEFDC1F42FB9A39B00E9B9B8 /* JobCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFDC1F32FB9A39900E9B9B8 /* JobCache.swift */; };
 		DEFDC1F62FB9A3FF00E9B9B8 /* CacheStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEFDC1F52FB9A3FE00E9B9B8 /* CacheStatus.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A1D8TEST0000000000000008 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DE7EF7802FA624DB00F20E35 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DE7EF7872FA624DB00F20E35;
+			remoteInfo = DevSignal;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		A1D8ISO86010000000000001 /* ISO8601Parsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO8601Parsing.swift; sourceTree = "<group>"; };
+		A1D8TEST0000000000000001 /* DevSignalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DevSignalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE1167D62FB8D9A100B27FFA /* AsyncSemaphore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AsyncSemaphore.swift; sourceTree = "<group>"; };
 		DE7EF7882FA624DB00F20E35 /* DevSignal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DevSignal.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DE7EF7972FA6250900F20E35 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
@@ -46,8 +58,6 @@
 		DE7EF81A2FAA350200F20E35 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		DE7EF8202FAA40A300F20E35 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		DE7EF8222FAA444B00F20E35 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
-		A1D8ISO86010000000000001 /* ISO8601Parsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ISO8601Parsing.swift; sourceTree = "<group>"; };
-		A1D8TEST0000000000000001 /* DevSignalTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DevSignalTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DEAD834A2FC18528005A3F3E /* AppConfig.swift.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift.swift; sourceTree = "<group>"; };
 		DEFDC1EE2FB99FE300E9B9B8 /* APIClientProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClientProtocol.swift; sourceTree = "<group>"; };
 		DEFDC1F12FB9A36400E9B9B8 /* MockAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockAPIClient.swift; sourceTree = "<group>"; };
@@ -59,14 +69,19 @@
 		DE7EF81C2FAA3B9E00F20E35 /* Exceptions for "DevSignal" folder in "DevSignal" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				"Info-Release.plist",
 				Info.plist,
-				Info-Release.plist,
 			);
 			target = DE7EF7872FA624DB00F20E35 /* DevSignal */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		A1D8TEST0000000000000002 /* DevSignalTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = DevSignalTests;
+			sourceTree = "<group>";
+		};
 		DE7EF78A2FA624DB00F20E35 /* DevSignal */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -80,22 +95,17 @@
 			path = Features;
 			sourceTree = "<group>";
 		};
-		A1D8TEST0000000000000002 /* DevSignalTests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = DevSignalTests;
-			sourceTree = "<group>";
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		DE7EF7852FA624DB00F20E35 /* Frameworks */ = {
+		A1D8TEST0000000000000005 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A1D8TEST0000000000000005 /* Frameworks */ = {
+		DE7EF7852FA624DB00F20E35 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -220,29 +230,6 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		DE7EF7872FA624DB00F20E35 /* DevSignal */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = DE7EF7932FA624DC00F20E35 /* Build configuration list for PBXNativeTarget "DevSignal" */;
-			buildPhases = (
-				DE7EF7842FA624DB00F20E35 /* Sources */,
-				DE7EF7852FA624DB00F20E35 /* Frameworks */,
-				DE7EF7862FA624DB00F20E35 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				DE7EF78A2FA624DB00F20E35 /* DevSignal */,
-				DE7EF7BC2FA6262600F20E35 /* Features */,
-			);
-			name = DevSignal;
-			packageProductDependencies = (
-			);
-			productName = DevSignal;
-			productReference = DE7EF7882FA624DB00F20E35 /* DevSignal.app */;
-			productType = "com.apple.product-type.application";
-		};
 		A1D8TEST0000000000000003 /* DevSignalTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A1D8TEST000000000000000B /* Build configuration list for PBXNativeTarget "DevSignalTests" */;
@@ -266,25 +253,30 @@
 			productReference = A1D8TEST0000000000000001 /* DevSignalTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		DE7EF7872FA624DB00F20E35 /* DevSignal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DE7EF7932FA624DC00F20E35 /* Build configuration list for PBXNativeTarget "DevSignal" */;
+			buildPhases = (
+				DE7EF7842FA624DB00F20E35 /* Sources */,
+				DE7EF7852FA624DB00F20E35 /* Frameworks */,
+				DE7EF7862FA624DB00F20E35 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				DE7EF78A2FA624DB00F20E35 /* DevSignal */,
+				DE7EF7BC2FA6262600F20E35 /* Features */,
+			);
+			name = DevSignal;
+			packageProductDependencies = (
+			);
+			productName = DevSignal;
+			productReference = DE7EF7882FA624DB00F20E35 /* DevSignal.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
-
-/* Begin PBXContainerItemProxy section */
-		A1D8TEST0000000000000008 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = DE7EF7802FA624DB00F20E35 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = DE7EF7872FA624DB00F20E35;
-			remoteInfo = DevSignal;
-		};
-/* End PBXContainerItemProxy section */
-
-/* Begin PBXTargetDependency section */
-		A1D8TEST0000000000000007 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = DE7EF7872FA624DB00F20E35 /* DevSignal */;
-			targetProxy = A1D8TEST0000000000000008 /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin PBXProject section */
 		DE7EF7802FA624DB00F20E35 /* Project object */ = {
@@ -320,14 +312,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		DE7EF7862FA624DB00F20E35 /* Resources */ = {
+		A1D8TEST0000000000000006 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A1D8TEST0000000000000006 /* Resources */ = {
+		DE7EF7862FA624DB00F20E35 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -337,6 +329,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		A1D8TEST0000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DE7EF7842FA624DB00F20E35 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -364,16 +363,67 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		A1D8TEST0000000000000004 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		A1D8TEST0000000000000007 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DE7EF7872FA624DB00F20E35 /* DevSignal */;
+			targetProxy = A1D8TEST0000000000000008 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		A1D8TEST0000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X7MF3C43X6;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sahan.DevSignalTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DevSignal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DevSignal";
+			};
+			name = Debug;
+		};
+		A1D8TEST000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X7MF3C43X6;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sahan.DevSignalTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DevSignal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DevSignal";
+			};
+			name = Release;
+		};
 		DE7EF7912FA624DC00F20E35 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -542,7 +592,7 @@
 				DEVELOPMENT_TEAM = X7MF3C43X6;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = DevSignal/Info-Release.plist;
+				INFOPLIST_FILE = "DevSignal/Info-Release.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = DevSignal;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -567,59 +617,18 @@
 			};
 			name = Release;
 		};
-		A1D8TEST0000000000000009 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = X7MF3C43X6;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sahan.DevSignalTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DevSignal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DevSignal";
-			};
-			name = Debug;
-		};
-		A1D8TEST000000000000000A /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = X7MF3C43X6;
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.sahan.DevSignalTests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 5.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DevSignal.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DevSignal";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		A1D8TEST000000000000000B /* Build configuration list for PBXNativeTarget "DevSignalTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D8TEST0000000000000009 /* Debug */,
+				A1D8TEST000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		DE7EF7832FA624DB00F20E35 /* Build configuration list for PBXProject "DevSignal" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -634,15 +643,6 @@
 			buildConfigurations = (
 				DE7EF7942FA624DC00F20E35 /* Debug */,
 				DE7EF7952FA624DC00F20E35 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		A1D8TEST000000000000000B /* Build configuration list for PBXNativeTarget "DevSignalTests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				A1D8TEST0000000000000009 /* Debug */,
-				A1D8TEST000000000000000A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

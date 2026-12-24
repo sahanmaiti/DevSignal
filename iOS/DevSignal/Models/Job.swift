@@ -162,9 +162,19 @@ struct Job: Codable, Identifiable {
     // Safe score with fallback to 0
     var displayScore: Int { score ?? 0 }
     
+    // The feed supplies this address, so only web links are opened.
+    var listingURL: URL? {
+        guard let parsed = URL(string: url),
+              ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""),
+              parsed.host != nil else { return nil }
+        return parsed
+    }
+
     // Short source name for display
-    var sourceDisplay: String {
-        switch source {
+    var sourceDisplay: String { Self.sourceName(source) }
+
+    static func sourceName(_ source: String) -> String {
+        switch source.lowercased() {
         case "remoteok":       return "RemoteOK"
         case "hackernews":     return "HN"
         case "yc":             return "YC"

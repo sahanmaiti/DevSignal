@@ -42,6 +42,12 @@ struct DiscoverView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink(destination: SavedJobsView()) {
+                        Image(systemName: "bookmark")
+                    }
+                    .accessibilityLabel("Saved jobs")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     filterButton
                 }
             }
@@ -189,6 +195,7 @@ struct DiscoverView: View {
             Image(systemName: isFiltered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 .foregroundStyle(isFiltered ? .indigo : .primary)
         }
+        .accessibilityLabel("Filters")
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -209,35 +216,41 @@ struct DiscoverView: View {
                     Text(job.displayTitle)
                         .font(.subheadline)
                         .fontWeight(.semibold)
-                        .lineLimit(1)
+                        .lineLimit(2)
                     
                     Text(job.company ?? "Unknown Company")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     
                     // Pills row: Remote, Visa, Source, Posted
-                    HStack(spacing: 6) {
-                        if job.isRemote == true {
-                            PillBadge(text: "Remote", color: .green)
-                        }
-                        if job.visaSponsorship == true {
-                            PillBadge(text: "Visa", color: .blue)
-                        }
-                        PillBadge(text: job.sourceDisplay, color: .indigo)
-                        Text(job.postedAgoText)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                    // Stacked when large text does not fit on one line
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { pills }
+                        VStack(alignment: .leading, spacing: 4) { pills }
                     }
                 }
                 
                 Spacer()
                 
                 // ── Score badge ───────────────────────────────────────────────
-                ScoreBadge(score: job.displayScore)
+                ScoreBadge(score: job.score)
             }
             .padding(14)
             .background(Color.dsSurface)
             .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+
+        @ViewBuilder private var pills: some View {
+            if job.isRemote == true {
+                PillBadge(text: "Remote", color: .green)
+            }
+            if job.visaSponsorship == true {
+                PillBadge(text: "Visa", color: .blue)
+            }
+            PillBadge(text: job.sourceDisplay, color: .indigo)
+            Text(job.postedAgoText)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
     }
     

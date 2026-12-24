@@ -24,6 +24,25 @@ final class CacheTests: XCTestCase {
         XCTAssertEqual(cache.loadJobs(scope: scopeB, query: openQuery).jobs.map(\.id), ["2"])
     }
 
+    func testShortlistIsScopedAndSurvivesRelaunchAndDisconnect() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("test.store")
+        let job = TestFixtures.job(id: "7")
+
+        let first = JobCache(inMemory: false, url: url)
+        XCTAssertTrue(first.setSaved(true, job: job, scope: scopeA))
+        XCTAssertTrue(first.setSaved(true, job: job, scope: scopeA))
+        first.purge(scope: scopeA)
+
+        let relaunched = JobCache(inMemory: false, url: url)
+        XCTAssertEqual(relaunched.savedJobs(scope: scopeA).map(\.id), ["7"])
+        XCTAssertFalse(relaunched.isSaved(jobId: "7", scope: scopeB))
+        XCTAssertFalse(relaunched.setSaved(false, job: job, scope: scopeA))
+        XCTAssertTrue(relaunched.savedJobs(scope: scopeA).isEmpty)
+    }
+
     func testStaleReadKeepsTheOriginalCachedDate() throws {
         let cache = JobCache(inMemory: true)
         let before = Date()

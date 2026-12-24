@@ -100,8 +100,8 @@ final class TrackerViewModel: ObservableObject {
         let oldStage = currentOverride ?? application.stage
         guard oldStage != newStage else { return }
 
+        // A list read already in flight predates this move.
         generation += 1
-        let token = generation
 
         // 1. Optimistic update — UI moves immediately
         stageOverrides[application.applicationId] = newStage
@@ -121,46 +121,42 @@ final class TrackerViewModel: ObservableObject {
                 notes:         nil
             )
             
-            guard token == generation else { return }
             // SUCCESS: update the local array directly — no re-fetch needed.
             // This avoids the race where a second in-flight fetch overwrites
             // a concurrent optimistic move.
-            if let idx = applications.firstIndex(where: {
-                $0.applicationId == application.applicationId
-            }) {
-                applications[idx] = application.withStage(newStage)
-            }
-            
-            // Remove the override now that the local array is authoritative.
-            stageOverrides.removeValue(forKey: application.applicationId)
-            
+            updateLocal(application.applicationId) { $0.with(stage: newStage) }
+            errorMessage = nil
         } catch {
-            guard token == generation else { return }
-            // FAILURE: revert the optimistic update
-            stageOverrides[application.applicationId] = oldStage
-            errorMessage = "Couldn't update stage. Check your connection."
+            // FAILURE: dropping the override below puts the card back.
+            errorMessage = "Couldn't move \(application.company). Check your connection and try again."
+        }
+
+        // A later move of the same card owns the override now.
+        if stageOverrides[application.applicationId] == newStage {
+            stageOverrides.removeValue(forKey: application.applicationId)
         }
     }
     
     // ── Save notes ────────────────────────────────────────────────────────
     
-    func saveNotes(for application: Application, notes: String) async {
+    /// Returns false when the server did not store the notes.
+    func saveNotes(for application: Application, notes: String) async -> Bool {
         do {
             try await api.updateApplication(
                 applicationId: application.applicationId,
                 stage:         nil,
                 notes:         notes
             )
-            // Update local array directly instead of re-fetching
-            if applications.contains(where: { $0.applicationId == application.applicationId }) {
-                // notes isn't in Application's withStage helper, so do a refresh
-                // only after notes save (single-user action, no race risk here)
-                if let fresh = try? await api.fetchApplications() {
-                    applications = fresh
-                }
-            }
         } catch {
-            errorMessage = "Couldn't save notes."
+            return false
         }
+        generation += 1
+        updateLocal(application.applicationId) { $0.with(notes: notes) }
+        return true
+    }
+
+    private func updateLocal(_ id: String, _ change: (Application) -> Application) {
+        guard let index = applications.firstIndex(where: { $0.applicationId == id }) else { return }
+        applications[index] = change(applications[index])
     }
 }

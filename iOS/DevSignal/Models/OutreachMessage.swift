@@ -59,10 +59,8 @@ struct OutreachMessage: Decodable {
 
     // ── Computed helpers ──────────────────────────────────────────────────
 
-    // Whether this job has any outreach content worth showing
-    var hasContent: Bool {
-        message != nil || recruiterName != nil || recruiterEmail != nil
-    }
+    // The API sends a null message when a draft is absent or withheld.
+    var hasContent: Bool { message != nil }
 
     // Display name: use recruiter name if found, otherwise "Recruiter"
     var recruiterDisplay: String {

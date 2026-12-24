@@ -92,14 +92,6 @@ struct Application: Decodable, Identifiable, Hashable {
         ApplicationStage(rawValue: stageRaw) ?? .applied
     }
 
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(applicationId)
-    }
-
-    static func == (lhs: Application, rhs: Application) -> Bool {
-        lhs.applicationId == rhs.applicationId
-    }
-
     var appliedAgoText: String {
         guard let appliedAt,
               let date = ISO8601Parsing.date(from: appliedAt) else {
@@ -150,9 +142,9 @@ struct Application: Decodable, Identifiable, Hashable {
     }
 }
 extension Application {
-    /// Returns a copy of this application with a different stage.
+    /// Returns a copy with a different stage or notes.
     /// Used by TrackerViewModel to update the local array without re-fetching.
-    func withStage(_ newStage: ApplicationStage) -> Application {
+    func with(stage newStage: ApplicationStage? = nil, notes newNotes: String? = nil) -> Application {
         // We can't use a memberwise copy because Application has a custom
         // init(from:). Encode to JSON and decode back with the new stage
         // injected — this is the cleanest way to "copy with one field changed"
@@ -162,12 +154,12 @@ extension Application {
             "job_id":         jobId,
             "company":        company,
             "title":          title,
-            "stage":          newStage.rawValue,
+            "stage":          newStage?.rawValue ?? stageRaw,
         ]
         if let score     { dict["score"]      = score }
         if let source    { dict["source"]     = source }
         if let appliedAt { dict["applied_at"] = appliedAt }
-        if let notes     { dict["notes"]      = notes }
+        if let notes = newNotes ?? notes { dict["notes"] = notes }
         if let updatedAt { dict["updated_at"] = updatedAt }
 
         guard let data = try? JSONSerialization.data(withJSONObject: dict),

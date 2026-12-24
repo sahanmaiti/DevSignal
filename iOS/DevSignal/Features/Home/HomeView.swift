@@ -79,6 +79,7 @@ struct HomeView: View {
                         Image(systemName: "gearshape.fill")
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showSettings) {
@@ -104,7 +105,7 @@ struct HomeView: View {
                 .fontWeight(.semibold)
 
             if let stats = viewModel.stats {
-                Text("Pipeline ran \(stats.lastRunText)")
+                Text("Jobs last checked: \(stats.lastRunText)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {

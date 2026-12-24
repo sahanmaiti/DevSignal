@@ -25,7 +25,16 @@ struct TrackerView: View {
                           viewModel.applications.isEmpty {
                     errorView(message: error)
                 } else {
-                    kanbanBoard
+                    VStack(spacing: 0) {
+                        if let error = viewModel.errorMessage {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
+                        }
+                        kanbanBoard
+                    }
                 }
             }
             .navigationTitle("Tracker")
@@ -64,6 +73,7 @@ struct TrackerView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
+                    .accessibilityLabel("Refresh")
                 }
             }
             .task(id: env.dataVersion) {
@@ -332,7 +342,7 @@ struct ApplicationCard: View {
 
                 HStack(spacing: 0) {
                     if let source = application.source {
-                        Text(source.capitalized)
+                        Text(Job.sourceName(source))
                             .font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
@@ -396,6 +406,8 @@ struct ApplicationDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var notes: String
+    @State private var savedNotes: String
+    @State private var saveError: String? = nil
     @State private var isSaving = false
     @State private var saved = false
 
@@ -403,7 +415,10 @@ struct ApplicationDetailSheet: View {
         self.application = application
         self.viewModel = viewModel
         _notes = State(initialValue: application.notes ?? "")
+        _savedNotes = State(initialValue: application.notes ?? "")
     }
+
+    private var hasUnsavedNotes: Bool { notes != savedNotes }
 
     private var currentStage: ApplicationStage {
         for stage in ApplicationStage.allCases {
@@ -429,8 +444,15 @@ struct ApplicationDetailSheet: View {
             .navigationTitle("Application")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if hasUnsavedNotes {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Discard", role: .destructive) { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        Task { if await saveNotesIfNeeded() { dismiss() } }
+                    }
                         .fontWeight(.semibold)
                         .foregroundStyle(.indigo)
                 }
@@ -438,6 +460,7 @@ struct ApplicationDetailSheet: View {
         }
         .presentationDetents([.large])
         .presentationCornerRadius(28)
+        .interactiveDismissDisabled(hasUnsavedNotes)
     }
 
     private var jobHeader: some View {
@@ -501,6 +524,7 @@ struct ApplicationDetailSheet: View {
         let isCurrent = currentStage == stage
         return Button {
             Task {
+                guard await saveNotesIfNeeded() else { return }
                 await viewModel.moveCard(application, to: stage)
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 dismiss()
@@ -562,8 +586,14 @@ struct ApplicationDetailSheet: View {
                         .stroke(Color.indigo.opacity(0.2), lineWidth: 1)
                 )
 
+            if let saveError {
+                Text(saveError)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+
             Button {
-                Task { await doSaveNotes() }
+                Task { await saveNotesIfNeeded() }
             } label: {
                 HStack {
                     if isSaving {
@@ -578,7 +608,7 @@ struct ApplicationDetailSheet: View {
                 .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .disabled(isSaving)
+            .disabled(isSaving || !hasUnsavedNotes)
         }
         .padding(16)
         .background(Color.dsGroupedSurface)
@@ -592,7 +622,7 @@ struct ApplicationDetailSheet: View {
                 .foregroundStyle(.secondary)
             Spacer()
             if let source = application.source {
-                Text(source.capitalized)
+                Text(Job.sourceName(source))
                     .font(.caption)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -607,15 +637,31 @@ struct ApplicationDetailSheet: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func doSaveNotes() async {
+    /// Returns false when edited notes could not be stored, so the sheet stays open.
+    @discardableResult
+    private func saveNotesIfNeeded() async -> Bool {
+        guard hasUnsavedNotes else { return true }
+        guard !isSaving else { return false }
+        saveError = nil
+        let text = notes
+        guard text.unicodeScalars.count <= 4000 else {
+            saveError = "Notes can be up to 4,000 characters."
+            return false
+        }
         isSaving = true
-        await viewModel.saveNotes(for: application, notes: notes)
+        let stored = await viewModel.saveNotes(for: application, notes: text)
         isSaving = false
+        guard stored else {
+            saveError = "Couldn't save notes. Check your connection and try again."
+            return false
+        }
+        savedNotes = text
         withAnimation { saved = true }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             withAnimation { saved = false }
         }
+        return true
     }
 }
 

@@ -44,7 +44,7 @@ struct OutreachView: View {
                 HStack {
                     Image(systemName: "envelope.badge.fill")
                         .foregroundStyle(.indigo)
-                    Text("\(viewModel.items.count) messages ready")
+                    Text("\(viewModel.items.count) drafts to review")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -92,9 +92,9 @@ struct OutreachView: View {
 
     private var emptyState: some View {
         ContentUnavailableView(
-            "No Outreach Messages",
+            "No Drafts Yet",
             systemImage: "envelope.badge",
-            description: Text("Run the pipeline to score jobs. Messages are generated for jobs scoring ≥ 45.")
+            description: Text("A draft appears here when a new job scores 45 or higher.")
         )
     }
 
@@ -194,7 +194,7 @@ struct OutreachCard: View {
                 Spacer()
 
                 VStack(spacing: 6) {
-                    ScoreBadge(score: item.job.displayScore)
+                    ScoreBadge(score: item.job.score)
                     Image(systemName: "chevron.down")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -236,8 +236,8 @@ struct OutreachCard: View {
                     .foregroundStyle(.indigo)
             }
 
-            if let email = item.outreach.recruiterEmail {
-                Link(destination: URL(string: "mailto:\(email)")!) {
+            if let email = item.outreach.recruiterEmail, let mailto = URL(string: "mailto:\(email)") {
+                Link(destination: mailto) {
                     Label(email, systemImage: "envelope.fill")
                         .font(.caption)
                         .foregroundStyle(.blue)
@@ -267,7 +267,7 @@ struct OutreachCard: View {
     private var messageSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Message")
+                Text("Draft")
                     .font(.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(.secondary)
@@ -321,7 +321,7 @@ struct OutreachCard: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: wasCopied ? "checkmark" : "doc.on.doc")
-                    Text(wasCopied ? "Copied!" : "Copy Message")
+                    Text(wasCopied ? "Copied!" : "Copy Draft")
                 }
                 .font(.subheadline)
                 .fontWeight(.medium)
@@ -333,11 +333,11 @@ struct OutreachCard: View {
                 .animation(.easeInOut(duration: 0.2), value: wasCopied)
             }
 
-            if let url = URL(string: item.job.url) {
+            if let url = item.job.listingURL {
                 Link(destination: url) {
                     HStack(spacing: 6) {
                         Image(systemName: "safari")
-                        Text("Apply")
+                        Text("Open Listing")
                     }
                     .font(.subheadline)
                     .fontWeight(.medium)

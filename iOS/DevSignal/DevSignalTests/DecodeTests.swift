@@ -29,6 +29,17 @@ final class DecodeTests: XCTestCase {
         XCTAssertNotEqual(decoded.postedAgoText, "Unknown date")
     }
 
+    func testOnlyWebListingsOpen() throws {
+        func link(_ url: String) throws -> URL? {
+            let json = #"{"id":1,"title":"T","company":"C","source":"s","url":"\#(url)"}"#
+            return try JSONDecoder().decode(Job.self, from: Data(json.utf8)).listingURL
+        }
+        XCTAssertNotNil(try link("https://example.invalid/jobs/1"))
+        XCTAssertNil(try link("javascript:alert(1)"))
+        XCTAssertNil(try link("tel:5550100"))
+        XCTAssertNil(try link(""))
+    }
+
     private func fixtureObject() throws -> [String: Any] {
         let url = try XCTUnwrap(Bundle(for: DecodeTests.self).url(forResource: "api_job", withExtension: "json"))
         let data = try Data(contentsOf: url)
