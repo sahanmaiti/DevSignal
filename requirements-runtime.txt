@@ -35,6 +35,6 @@ SQLAlchemy==2.1.10
 starlette==1.11.2
 typing-inspection==0.4.5
 typing_extensions==4.16.0
-urllib3==2.8.0
+urllib3==2.8.1
 uvicorn==0.46.0
 wrapt==2.5.2
