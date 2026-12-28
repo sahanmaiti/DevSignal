@@ -108,24 +108,8 @@ final class APIClient: APIClientProtocol {
         let responsePerPage = envelope["per_page"] as? Int ?? perPage
         let hasMore = envelope["has_more"] as? Bool ?? false
 
-        var jobs: [Job] = []
-        if let rawJobs = envelope["jobs"] as? [[String: Any]] {
-            var skipped = 0
-            for rawJob in rawJobs {
-                if let jobData = try? JSONSerialization.data(withJSONObject: rawJob),
-                   let job = try? decoder.decode(Job.self, from: jobData) {
-                    jobs.append(job)
-                } else {
-                    skipped += 1
-                }
-            }
-            if skipped > 0 {
-                print("APIClient: skipped \(skipped) malformed Job records")
-            }
-        }
-
         return JobsPage(
-            jobs: jobs,
+            jobs: try decodeRecords(envelope["jobs"]),
             total: total,
             page: responsePage,
             perPage: responsePerPage,
@@ -237,13 +221,15 @@ final class APIClient: APIClientProtocol {
         } catch is CancellationError {
             throw APIError.cancelled
         } catch let urlError as URLError {
-            if urlError.code == .cancelled {
+            switch urlError.code {
+            case .cancelled:
                 throw APIError.cancelled
-            }
-            if urlError.code == .notConnectedToInternet || urlError.code == .networkConnectionLost {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed,
+                 .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
                 throw APIError.networkUnavailable
+            default:
+                throw APIError.unknown(urlError.localizedDescription)
             }
-            throw APIError.unknown(urlError.localizedDescription)
         }
 
         guard let http = response as? HTTPURLResponse else {
@@ -270,25 +256,26 @@ final class APIClient: APIClientProtocol {
     private func fetchArray<T: Decodable>(path: String, method: String = "GET") async throws -> [T] {
         let request = try makeRequest(path: path, method: method)
         let (data, _) = try await perform(request)
+        return try decodeRecords(try? JSONSerialization.jsonObject(with: data))
+    }
 
-        guard let rawArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return (try? decoder.decode([T].self, from: data)) ?? []
+    /// Skips records this build cannot read. Throws when it can read none of them,
+    /// because an empty list would tell the user there is nothing to see.
+    private func decodeRecords<T: Decodable>(_ raw: Any?) throws -> [T] {
+        guard let records = raw as? [[String: Any]] else {
+            throw APIError.decodingFailed("Reply has no \(T.self) list")
         }
-
-        var results: [T] = []
-        var skipped = 0
-        for element in rawArray {
-            if let elementData = try? JSONSerialization.data(withJSONObject: element),
-               let decoded = try? decoder.decode(T.self, from: elementData) {
-                results.append(decoded)
-            } else {
-                skipped += 1
-            }
+        let decoded = records.compactMap { record in
+            (try? JSONSerialization.data(withJSONObject: record))
+                .flatMap { try? decoder.decode(T.self, from: $0) }
         }
-        if skipped > 0 {
-            print("APIClient: skipped \(skipped) malformed \(T.self) records")
+        if decoded.count < records.count {
+            print("APIClient: skipped \(records.count - decoded.count) malformed \(T.self) records")
         }
-        return results
+        guard records.isEmpty || !decoded.isEmpty else {
+            throw APIError.decodingFailed("No readable \(T.self) record")
+        }
+        return decoded
     }
 
     private func fetch<T: Decodable>(
