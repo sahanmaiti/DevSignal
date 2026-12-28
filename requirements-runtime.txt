@@ -19,6 +19,7 @@ idna==3.15
 limits==5.8.0
 Mako==1.4.3
 MarkupSafe==3.0.4
+opentelemetry-api==1.46.2
 packaging==26.4
 psycopg2-binary==2.9.11
 pydantic==2.14.4
