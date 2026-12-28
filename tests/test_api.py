@@ -16,8 +16,14 @@ import jwt
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from api.auth import create_access_token, decode_access_token, provision_client
-from api.main import app, outreach_payload, serialize_job
+from api.auth import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    provision_client,
+    verify_password,
+)
+from api.main import app, limiter, outreach_payload, serialize_job
 from config.settings import JWT_ALGORITHM, PIPELINE_API_KEY, enforce_production_secrets
 from storage.db_client import DBClient, PoolTimeout, db_client
 
@@ -124,6 +130,19 @@ def test_user_credentials_and_revocation(database):
     assert client.get("/auth/me", headers=key).status_code == 401
     assert client.get("/applications", headers=key).status_code == 401
     assert client.delete("/auth/api-keys/not-a-uuid", headers=bearer).status_code == 422
+
+
+def test_hashes_made_by_passlib_still_verify():
+    # Made with passlib 1.7.4, which stored every password before this release.
+    short = "$2b$12$IxFsL3jgUeWQQi7N.uhW7OxMvjRYuPrwA0XA5OP1qO6On6jp27Q9u"
+    over_72_bytes = "$2b$12$RoxGs3NkrNTzbX5xCpEWNeHwPBuYYu.SwZ4ONf1HT4jC1svcj2.D2"
+    assert verify_password("correct horse battery staple", short)
+    assert not verify_password("Correct horse battery staple", short)
+    assert verify_password("é" * 40 + "tail", over_72_bytes)
+
+    long_password = "é" * 40 + "tail"
+    assert verify_password(long_password, hash_password(long_password))
+    assert hash_password("same") != hash_password("same")
 
 
 def test_scored_pagination_and_batch_outreach(database):
@@ -339,16 +358,23 @@ def test_two_clients_cannot_see_each_others_tracker(database, monkeypatch):
         cursor.execute(
             """INSERT INTO pipeline_runs
                    (pipeline, slot, mode, status, fencing_token, lease_expires_at, owner, attempt, finished_at)
-               VALUES ('stats-probe', NOW(), 'manual', 'succeeded', 1, NOW(), 'probe', 1, '2099-01-01T00:00:00Z')"""
+               VALUES ('stats-probe', NOW(), 'manual', 'succeeded', 1, NOW(), 'probe', 1, '2099-01-01T00:00:00Z')
+               RETURNING id"""
+        )
+        cursor.execute(
+            "INSERT INTO pipeline_source_status (run_id, source, status) VALUES (%s, 'RemoteOK', 'ok')",
+            cursor.fetchone(),
         )
     stats_a = client.get("/stats", headers=headers_a)
     stats_b = client.get("/stats", headers=headers_b)
     assert stats_a.status_code == 200
     assert stats_a.json()["applied_count"] == 2
     assert stats_a.json()["pipeline_last_run"] == "2099-01-01T00:00:00Z"
-    assert stats_a.json()["reply_rate"] > 0
     assert stats_b.json()["applied_count"] == 1
     assert stats_b.json()["interview_count"] == 1
+    # An interview is still a reply. B's only application has moved past "replied".
+    assert stats_a.json()["reply_rate"] == 0.5
+    assert stats_b.json()["reply_rate"] == 1.0
     assert stats_a.json()["interview_count"] == 0
     assert stored == [f"stats:user:{_user_id(database, email_a)}", f"stats:user:{_user_id(database, email_b)}"]
 
@@ -488,6 +514,91 @@ def test_catalog_contract(database, monkeypatch):
     assert client.get("/jobs/outreach", params={"ids": "nope"}).status_code == 422
 
 
+def test_remote_and_visa_filters_leave_out_unknown(database):
+    source = uuid4().hex
+    with database.cursor() as cursor:
+        for remote, visa in (("Yes", "Yes"), ("No", "No"), ("Hybrid", "Unknown"), ("Unknown", "Unknown")):
+            cursor.execute(
+                """INSERT INTO jobs (job_hash, job_source, opportunity_score, remote, visa_sponsorship)
+                   VALUES (%s, %s, 50, %s, %s)""",
+                (uuid4().hex, source, remote, visa),
+            )
+    client = TestClient(app, headers={"X-API-Key": PIPELINE_API_KEY})
+
+    def values(field, **params):
+        page = client.get("/jobs", params={"source": source, **params}).json()
+        assert page["total"] == len(page["jobs"])
+        return sorted((job[field] for job in page["jobs"]), key=str)
+
+    for param, field in (("remote", "is_remote"), ("visa", "visa_sponsorship")):
+        assert values(field, **{param: "true"}) == [True]
+        assert values(field, **{param: "false"}) == [False]
+        assert values(field) == [False, None, None, True]
+
+
+def test_each_client_has_its_own_rate_limit(database):
+    # Behind Cloud Run every caller has the proxy's address, so one busy phone
+    # must not use up another account's requests.
+    limiter.reset()
+    client = TestClient(app)
+    busy, quiet = {"X-API-Key": _client_key()}, {"X-API-Key": _client_key()}
+    path = "/jobs/outreach?ids=1"
+    assert [client.get(path, headers=busy).status_code for _ in range(21)] == [200] * 20 + [429]
+    assert client.get(path, headers=quiet).status_code == 200
+
+
+def test_last_checked_ignores_runs_that_read_no_board(database):
+    with database.cursor() as cursor:
+        for day, result, source_status in (
+            (1, "succeeded", "ok"),
+            (2, "empty", "empty"),          # The board answered. Nothing matched.
+            (3, "failed", "timeout"),
+            (4, "empty", "unavailable"),    # Live reads are switched off.
+        ):
+            finished = datetime(2099, 1, day, tzinfo=timezone.utc)
+            cursor.execute(
+                """INSERT INTO pipeline_runs
+                       (pipeline, slot, mode, status, fencing_token, lease_expires_at, owner, attempt, finished_at)
+                   VALUES ('last-run-probe', %s, 'manual', %s, 1, NOW(), 'probe', 1, %s) RETURNING id""",
+                (finished, result, finished),
+            )
+            cursor.execute(
+                "INSERT INTO pipeline_source_status (run_id, source, status) VALUES (%s, 'RemoteOK', %s)",
+                (cursor.fetchone()[0], source_status),
+            )
+    stats = db_client.get_dashboard_stats(str(uuid4()))
+    assert stats["pipeline_last_run"] == datetime(2099, 1, 2, tzinfo=timezone.utc)
+
+
+def test_a_tracker_write_refreshes_cached_stats(database, monkeypatch):
+    stored = {}
+
+    async def read(key):
+        return stored.get(key)
+
+    async def write(key, value, ttl=300):
+        stored[key] = value
+
+    async def forget(key):
+        stored.pop(key, None)
+
+    monkeypatch.setattr("api.main.cache.get", read)
+    monkeypatch.setattr("api.main.cache.set", write)
+    monkeypatch.setattr("api.main.cache.delete", forget)
+    with database.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO jobs (job_hash, opportunity_score) VALUES (%s, 50) RETURNING id",
+            (uuid4().hex,),
+        )
+        job_id = cursor.fetchone()[0]
+    client = TestClient(app, headers={"X-API-Key": _client_key()})
+    assert client.get("/stats").json()["applied_count"] == 0
+    applied = client.post(f"/jobs/{job_id}/apply", json={"stage": "applied"}).json()
+    assert client.get("/stats").json()["applied_count"] == 1
+    client.patch(f"/applications/{applied['application_id']}", json={"stage": "interview"})
+    assert client.get("/stats").json()["interview_count"] == 1
+
+
 def test_job_golden_fixture():
     payload = json.loads((FIXTURES / "api_job.json").read_text())
     row = {
@@ -577,6 +688,36 @@ def test_pool_checkout_times_out_and_recovers():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1")
                 assert cursor.fetchone()[0] == 1
+    finally:
+        client.close()
+
+
+def test_a_dropped_connection_is_replaced():
+    # A hosted database closes idle connections and restarts for maintenance.
+    client = DBClient(min_connections=1, max_connections=1, connect=False)
+
+    def backend_pid(connection):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid()")
+            return cursor.fetchone()[0]
+
+    def drop(pid):
+        with db_client.get_conn() as admin, admin.cursor() as cursor:
+            cursor.execute("SELECT pg_terminate_backend(%s, 2000)", (pid,))
+
+    try:
+        with client.get_conn() as connection:
+            first = backend_pid(connection)
+        drop(first)
+        with client.get_conn() as connection:
+            second = backend_pid(connection)
+        assert second != first
+        # Lost halfway through a request: still a database error the API maps to 503.
+        with pytest.raises(psycopg2.OperationalError):
+            with client.get_conn() as connection:
+                drop(second)
+                backend_pid(connection)
+        client.ping()
     finally:
         client.close()
 

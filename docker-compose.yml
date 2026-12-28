@@ -178,8 +178,11 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["api"]
+    # Same size as deploy/cloudrun.
+    cpus: 1
+    mem_limit: 512m
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${PILOT_PORT:-8000}:8000"
     environment:
       <<: *pilot-env
       PORT: "8000"
@@ -214,6 +217,8 @@ services:
       dockerfile: Dockerfile
     entrypoint: ["python", "-m", "deploy.container", "pipeline", "run"]
     command: ["--fixture"]
+    cpus: 1
+    mem_limit: 512m
     environment:
       <<: *pilot-env
     depends_on:

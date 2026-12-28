@@ -61,8 +61,8 @@ struct JobDetailView: View {
                 }
 
                 // ── Score breakdown ───────────────────────────────────────
-                if let breakdown = job.scoreBreakdown {
-                    scoreBreakdownSection(breakdown: breakdown)
+                if let factors = job.scoreBreakdown?.factors, !factors.isEmpty {
+                    scoreBreakdownSection(factors: factors)
                 }
 
                 // ── Job attributes ────────────────────────────────────────
@@ -191,7 +191,7 @@ struct JobDetailView: View {
 
     // ── Score breakdown ───────────────────────────────────────────────────
 
-    private func scoreBreakdownSection(breakdown: ScoreBreakdown) -> some View {
+    private func scoreBreakdownSection(factors: [ScoreBreakdown.Factor]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
 
             HStack {
@@ -210,7 +210,7 @@ struct JobDetailView: View {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(breakdown.factors, id: \.name) { factor in
+            ForEach(factors, id: \.name) { factor in
                 HStack(spacing: 10) {
                     Text(factor.name)
                         .font(.caption)
@@ -268,14 +268,14 @@ struct JobDetailView: View {
             VStack(spacing: 8) {
                 AttributeRow(icon: "mappin.circle.fill", label: "Location",
                              value: job.location ?? "Not specified", color: .pink)
-                AttributeRow(icon: "clock.fill", label: "Posted",
+                AttributeRow(icon: "clock.fill", label: "Found",
                              value: job.postedAgoText, color: .orange)
                 AttributeRow(icon: "wifi", label: "Remote",
                              value: job.isRemote.map { $0 ? "Yes ✓" : "No" } ?? "Not specified", color: .green)
                 AttributeRow(icon: "graduationcap.fill", label: "Experience",
                              value: job.experienceRequired ?? "Not specified", color: .blue)
                 AttributeRow(icon: "airplane", label: "Visa",
-                             value: job.visaSponsorship == true ? "Sponsored ✓" : "Not specified",
+                             value: job.visaSponsorship.map { $0 ? "Sponsored ✓" : "No" } ?? "Not specified",
                              color: .purple)
                 if let salary = job.salary {
                     AttributeRow(icon: "dollarsign.circle.fill", label: "Salary",

@@ -32,7 +32,7 @@ Send JSON bodies with `Content-Type: application/json`. Use one credential per r
 | POST `/jobs/{job_id}/apply` | Client | Send `{"stage":"applied"}`. Upserts that client's row and returns its application ID. The operator key is 403 |
 | GET `/applications` | Client | That client's applications. Rows with no owner are omitted |
 | PATCH `/applications/{application_id}` | Client | UUID path. Supply `stage`, `notes` or both. Another client's id is 404 |
-| GET `/stats` | Client | Shared catalog aggregates plus that client's funnel. Cached per user when Redis is available |
+| GET `/stats` | Client | Shared catalog aggregates plus that client's funnel. Cached per user for up to 5 minutes when Redis is available. That client's own tracker writes clear it |
 | POST `/run-pipeline` | Operator | No body. A client credential is 403. An operator receives 410. This route does not start work |
 | GET `/pipeline/status/{job_id}` | Operator | Run status and result class from PostgreSQL. Unknown ids, including `pipeline_singleton`, are `not_found`. A client credential is 403 |
 
@@ -67,5 +67,5 @@ Increment `page` while `has_more` is true. Equal `date_found` and score values s
 
 ## Handle errors and background work
 
-- Inspect the HTTP status and JSON `detail` where present. Expect 401 for missing or rejected credentials, 403 for a client calling the pipeline, the operator key calling the tracker, or an inactive account, 404 for a missing resource and for registration or device enrollment, 410 when an operator calls `POST /run-pipeline`, and 422 for invalid stages, ids, notes, or query bounds. Database faults return 503 `Database unavailable.` or 500 `Request failed.` without query text. `/ready` uses 503 `{"status":"unavailable"}`. Rate-limited routes may return 429. Back off before retrying.
+- Inspect the HTTP status and JSON `detail` where present. Expect 401 for missing or rejected credentials, 403 for a client calling the pipeline, the operator key calling the tracker, or an inactive account, 404 for a missing resource and for registration or device enrollment, 410 when an operator calls `POST /run-pipeline`, and 422 for invalid stages, ids, notes, or query bounds. Database faults return 503 `Database unavailable.` or 500 `Request failed.` without query text. `/ready` uses 503 `{"status":"unavailable"}`. Rate-limited routes may return 429. The limit counts per account. Requests without a valid credential, sign-in included, count per network address, and behind a proxy they all share one. Back off before retrying.
 - Pipeline execution is `python -m pipeline run --fixture`. The HTTP route does not enqueue work or start a subprocess. Status reads the run row and does not return command output. See [the pipeline command](PIPELINE.md).

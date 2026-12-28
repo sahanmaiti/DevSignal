@@ -119,7 +119,7 @@ final class DiscoverViewModel: ObservableObject {
     private func applyCache(scope: String, query: JobQuery) {
         let cached = cache.loadJobs(scope: scope, query: query)
         guard let cachedAt = cached.cachedAt, !cached.jobs.isEmpty else {
-            errorMessage = "No internet connection and no cached data available."
+            errorMessage = APIError.networkUnavailable.errorDescription
             return
         }
         jobs = cached.jobs

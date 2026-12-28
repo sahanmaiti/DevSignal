@@ -56,13 +56,13 @@ final class HomeViewModel: ObservableObject {
             cache.saveStats(latestStats, scope: activeScope)
             cache.save(jobs: latestJobs.jobs, scope: activeScope, query: query)
         } catch APIError.cancelled {
-            return
+            // Nothing to show. The next load must still be able to start.
         } catch APIError.rateLimited {
             guard token == generation else { return }
-            applyCache(scope: activeScope, query: query, emptyMessage: "Too many requests — please wait a moment.")
+            applyCache(scope: activeScope, query: query, otherwise: .rateLimited)
         } catch APIError.networkUnavailable {
             guard token == generation else { return }
-            applyCache(scope: activeScope, query: query, emptyMessage: "No internet connection.")
+            applyCache(scope: activeScope, query: query, otherwise: .networkUnavailable)
         } catch let apiError as APIError {
             guard token == generation else { return }
             errorMessage = apiError.errorDescription
@@ -75,12 +75,12 @@ final class HomeViewModel: ObservableObject {
         isLoading = false
     }
 
-    private func applyCache(scope: String, query: JobQuery, emptyMessage: String) {
+    private func applyCache(scope: String, query: JobQuery, otherwise error: APIError) {
         let cachedJobs = cache.loadJobs(scope: scope, query: query, limit: 5)
         let cachedStats = cache.loadStats(scope: scope)
         let dates = [cachedJobs.cachedAt, cachedStats.cachedAt].compactMap { $0 }
         guard let oldest = dates.min() else {
-            errorMessage = emptyMessage
+            errorMessage = error.errorDescription
             return
         }
         if let stats = cachedStats.stats {

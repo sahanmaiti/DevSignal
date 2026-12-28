@@ -105,9 +105,7 @@ struct Job: Codable, Identifiable {
         applicationStatus = try c.decodeIfPresent(String.self,         forKey: .applicationStatus)
         isIosProduct      = try c.decodeIfPresent(Bool.self,           forKey: .isIosProduct)
 
-        // is_remote and visa_sponsorship are stored as "Yes"/"No"/"Unknown" strings
-        // in the opportunities table. We try Bool first (future-proof for the jobs
-        // table which may store real booleans), then fall back to string parsing.
+        // The API sends true, false or null. Older servers sent "Yes"/"No"/"Unknown".
         isRemote = Self.decodeBoolOrString(c, forKey: .isRemote)
         visaSponsorship = Self.decodeBoolOrString(c, forKey: .visaSponsorship)
     }
@@ -150,7 +148,7 @@ struct Job: Codable, Identifiable {
         if let s = try? c.decodeIfPresent(String.self, forKey: key) {
             switch s.lowercased() {
             case "yes", "true", "1": return true
-            case "no", "false", "0", "unknown": return false
+            case "no", "false", "0": return false
             default: return nil
             }
         }
@@ -262,45 +260,56 @@ struct Job: Codable, Identifiable {
 }
 
 // ── ScoreBreakdown ────────────────────────────────────────────────────────
-// Matches the score_breakdown JSON produced by run_scorer.py
 
-// Replace the entire ScoreBreakdown struct at the bottom of Job.swift
-
+/// Points per factor. Only the factors in the job's own breakdown are listed, so a
+/// job scored under the first scoring model is not shown as six zeros.
 struct ScoreBreakdown: Codable {
-    let iosRelevance:    Int?
-    let remote:          Int?
-    let experienceMatch: Int?
-    let productQuality:  Int?
-    let salary:          Int?
-    let visa:            Int?
+    typealias Factor = (name: String, points: Int, maxPoints: Int)
 
-    enum CodingKeys: String, CodingKey {
-        case iosRelevance    = "ios_relevance"
-        case remote          = "remote"
-        case experienceMatch = "experience_match"
-        case productQuality  = "product_quality"
-        case salary          = "salary"
-        case visa            = "visa"
-    }
+    private let points: [String: Int]
 
-    // Max possible points per factor (matches run_scorer.py VALID_VALUES)
-    private static let maxPoints: [String: Int] = [
-        "iOS Relevance": 30,
-        "Remote":        20,
-        "Experience":    20,
-        "Product":       15,
-        "Salary":        10,
-        "Visa":           5,
+    private static let known: [(key: String, name: String, maxPoints: Int)] = [
+        // Matches VALID_VALUES in run_scorer.py.
+        ("ios_relevance",     "iOS Relevance", 30),
+        ("remote",            "Remote",        20),
+        ("experience_match",  "Experience",    20),
+        ("product_quality",   "Product",       15),
+        ("salary",            "Salary",        10),
+        ("visa",              "Visa",           5),
+        // First scoring model. Stored jobs still use it.
+        ("remote_work",       "Remote",        20),
+        ("visa_sponsorship",  "Visa",          15),
+        ("swift_match",       "Swift",         15),
+        ("ios_product",       "iOS Product",   15),
+        ("experience_level",  "Experience",    10),
+        ("salary_mentioned",  "Salary",        10),
+        ("startup_potential", "Startup",       10),
+        ("recency",           "Recency",        5),
     ]
 
-    var factors: [(name: String, points: Int, maxPoints: Int)] {
-        [
-            ("iOS Relevance", iosRelevance    ?? 0, 30),
-            ("Remote",        remote          ?? 0, 20),
-            ("Experience",    experienceMatch ?? 0, 20),
-            ("Product",       productQuality  ?? 0, 15),
-            ("Salary",        salary          ?? 0, 10),
-            ("Visa",          visa            ?? 0,  5),
-        ]
+    var factors: [Factor] {
+        Self.known.compactMap { factor in
+            points[factor.key].map { (factor.name, $0, factor.maxPoints) }
+        }
+    }
+
+    // The score is extra detail, so an odd shape must not hide the job.
+    init(from decoder: Decoder) throws {
+        let container = try? decoder.container(keyedBy: AnyKey.self)
+        points = (container?.allKeys ?? []).reduce(into: [:]) { result, key in
+            result[key.stringValue] = try? container?.decode(Int.self, forKey: key)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(points)
+    }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        let intValue: Int? = nil
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
     }
 }

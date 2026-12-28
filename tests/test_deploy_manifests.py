@@ -68,6 +68,9 @@ def test_rendered_service_job_and_paused_scheduler():
     assert container["startupProbe"]["httpGet"]["path"] == "/health"
     assert _env(container["env"], "APP_ENV")["value"] == "production"
     assert _env(container["env"], "DB_POOL_MAX")["value"] == "2"
+    # Cloud Run reserves PORT and injects it.
+    assert "PORT" not in [item["name"] for item in container["env"]]
+    assert container["ports"][0]["containerPort"] == container["startupProbe"]["httpGet"]["port"]
     assert container["image"] == image
 
     job_spec = job["spec"]["template"]["spec"]
@@ -106,6 +109,10 @@ def test_rendered_service_job_and_paused_scheduler():
     assert scheduler["timeZone"] == "Etc/UTC"
     assert scheduler["attemptDeadline"] == "30s"
     assert scheduler["retryConfig"]["retryCount"] == 0
+    assert scheduler["httpTarget"]["uri"] == (
+        "https://run.googleapis.com/v2/projects/pilot-project/locations/us-central1"
+        "/jobs/devsignal-pipeline:run"
+    )
 
 
 def test_renderer_rejects_a_bad_image_and_unapproved_write():
@@ -228,6 +235,15 @@ def test_production_database_url_must_verify_the_certificate():
         PIPELINE_API_KEY="",
     )
     assert accepted.returncode == 0, accepted.stderr
+
+
+def test_a_database_secret_saved_with_a_newline_still_works():
+    url = "postgresql://radar@127.0.0.1:9/devsignal_mig_boundary?sslrootcert=/secrets/db/ca.crt"
+    completed = _python(
+        "from config.settings import DATABASE_URL; print(repr(DATABASE_URL))",
+        DATABASE_URL=url + "\n",
+    )
+    assert completed.stdout.strip() == repr(url), completed.stderr
 
 
 def test_empty_redis_url_does_not_connect(monkeypatch):

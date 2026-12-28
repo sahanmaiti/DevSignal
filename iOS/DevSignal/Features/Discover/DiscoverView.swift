@@ -222,7 +222,7 @@ struct DiscoverView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     
-                    // Pills row: Remote, Visa, Source, Posted
+                    // Pills row: Remote, Visa, Source, Found
                     // Stacked when large text does not fit on one line
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 6) { pills }
@@ -348,7 +348,7 @@ struct DiscoverView: View {
                     }
                     
                     Section("Freshness") {
-                        Picker("Posted within", selection: $daysFresh) {
+                        Picker("Found within", selection: $daysFresh) {
                             Text("Last 7 days").tag(7)
                             Text("Last 14 days").tag(14)
                             Text("Last 30 days").tag(30)

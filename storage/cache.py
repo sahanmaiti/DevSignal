@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -18,26 +19,35 @@ class RedisCache:
     outages degrade performance but never break correctness.
     """
 
+    RETRY_SECONDS = 30
+
     def __init__(self):
         self._client: aioredis.Redis | None = None
+        self._retry_at = 0.0
+
+    def _pause(self) -> None:
+        """Skip Redis for a while, so an outage does not slow every request."""
+        print("[Cache] Redis unavailable. Caching disabled.")
+        self._client = None
+        self._retry_at = time.monotonic() + self.RETRY_SECONDS
 
     async def _get_client(self) -> aioredis.Redis | None:
         """Lazy-initialises the Redis connection."""
         if self._client is None:
-            if not REDIS_URL:
+            if not REDIS_URL or time.monotonic() < self._retry_at:
                 return None
             try:
                 self._client = aioredis.from_url(
                     REDIS_URL,
                     encoding="utf-8",
                     decode_responses=True,
-                    socket_connect_timeout=2,   # fail fast if Redis is down
+                    socket_connect_timeout=1,   # fail fast if Redis is down
+                    socket_timeout=1,           # or if it accepts and never answers
                 )
                 # Verify the connection is alive
                 await self._client.ping()
             except Exception:
-                print("[Cache] Redis unavailable. Caching disabled.")
-                self._client = None
+                self._pause()
         return self._client
 
     async def get(self, key: str) -> Any | None:
@@ -49,6 +59,7 @@ class RedisCache:
             raw = await client.get(key)
             return json.loads(raw) if raw is not None else None
         except Exception:
+            self._pause()
             return None
 
     async def set(self, key: str, value: Any, ttl: int = 300) -> None:
@@ -62,17 +73,17 @@ class RedisCache:
         try:
             await client.setex(key, ttl, json.dumps(value, default=str))
         except Exception:
-            pass   # cache write failure is non-fatal
+            self._pause()   # cache write failure is non-fatal
 
     async def delete(self, key: str) -> None:
-        """Invalidates a cache key (e.g. after a pipeline run)."""
+        """Invalidates a cache key (e.g. after a tracker write)."""
         client = await self._get_client()
         if client is None:
             return
         try:
             await client.delete(key)
         except Exception:
-            pass
+            self._pause()
 
     async def delete_pattern(self, pattern: str) -> None:
         """Invalidates all keys matching a glob pattern."""

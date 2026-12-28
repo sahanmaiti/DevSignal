@@ -28,8 +28,6 @@ spec:
           env:
             - name: APP_ENV
               value: production
-            - name: PORT
-              value: "8080"
             - name: DB_POOL_MIN
               value: "1"
             - name: DB_POOL_MAX

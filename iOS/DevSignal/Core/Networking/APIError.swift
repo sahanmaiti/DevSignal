@@ -19,7 +19,7 @@ enum APIError: Error, LocalizedError {
     case notFound               // 404 — job doesn't exist
     case serverError(Int)       // 500+ — server crashed
     case decodingFailed(String) // JSON didn't match our struct
-    case networkUnavailable     // no internet connection
+    case networkUnavailable     // offline, or the server did not answer
     case rateLimited
     case cancelled              // request cancelled (e.g. SwiftUI task cancellation)
     case unknown(String)        // catch-all
@@ -38,12 +38,12 @@ enum APIError: Error, LocalizedError {
             return "Job not found."
         case .serverError(let code):
             return "Server error (\(code)). Try again later."
-        case .decodingFailed(let detail):
-            return "Data parsing error: \(detail)"
+        case .decodingFailed:
+            return "This app couldn't read the server's reply. Try again later."
         case .networkUnavailable:
-            return "No internet connection. Showing cached data."
+            return "Couldn't reach the server. Check your connection and try again."
         case .rateLimited:
-            return "Pipeline ran recently — please wait a few minutes before trying again."
+            return "Too many requests. Wait a minute and try again."
         case .unknown(let msg):
             return msg
         case .cancelled:

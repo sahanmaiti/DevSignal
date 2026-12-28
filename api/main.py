@@ -51,7 +51,12 @@ pipeline_store = PipelineStore(db_client)
 # LIMITER
 # ─────────────────────────────────────────────────────────────────────────────
 
-limiter = Limiter(key_func=get_remote_address)
+def _limit_key(request: Request) -> str:
+    """Count each account separately. Behind Cloud Run every caller shares one address."""
+    return _caller_id(request) or get_remote_address(request)
+
+
+limiter = Limiter(key_func=_limit_key)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -550,6 +555,7 @@ async def apply_to_job(
         application = await async_db.upsert_application(
             job_id=job_id, stage=body.stage, user_id=user["id"]
         )
+        await cache.delete(_stats_cache_key(user["id"]))
         return {
             "application_id": str(application.get("id")),
             "job_id":         str(job_id),
@@ -606,6 +612,7 @@ async def update_application(
                 status_code=404,
                 detail=f"Application {application_id} not found",
             )
+        await cache.delete(_stats_cache_key(user["id"]))
         return {
             "application_id": str(application_id),
             "stage":          updated.get("stage"),
@@ -637,7 +644,7 @@ async def get_stats(request: Request, user: dict = Depends(require_client)):
 
     Cache strategy:
     - Redis TTL: 5 minutes (matches iOS pull-to-refresh UX)
-    - Cache is invalidated automatically by POST /run-pipeline
+    - The caller's own tracker writes drop their entry
     - Falls back to live DB query if Redis is unavailable
     """
     cache_key = _stats_cache_key(user["id"])

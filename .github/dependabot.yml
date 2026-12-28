@@ -12,6 +12,11 @@ updates:
           - pydantic
           - pydantic-core
           - pydantic_core
+      # A new FastAPI can need a newer Starlette, so they are tested together.
+      fastapi:
+        patterns:
+          - fastapi
+          - starlette
   - package-ecosystem: github-actions
     directory: /
     schedule:
