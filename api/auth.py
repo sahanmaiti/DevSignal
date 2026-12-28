@@ -5,11 +5,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import bcrypt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 from jwt.exceptions import InvalidTokenError
-from passlib.context import CryptContext
 
 import sys
 import os
@@ -23,17 +23,19 @@ from storage.db_client import db_client
 # PASSWORD HASHING
 # ─────────────────────────────────────────────────────────────────────────────
 
-_pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+def _password_bytes(plain: str) -> bytes:
+    # bcrypt reads 72 bytes and version 5 refuses more. Stored hashes were cut here too.
+    return plain.encode()[:72]
 
 
 def hash_password(plain: str) -> str:
     """Returns a bcrypt hash of a plaintext password."""
-    return _pwd_context.hash(plain)
+    return bcrypt.hashpw(_password_bytes(plain), bcrypt.gensalt()).decode()
 
 
 def verify_password(plain: str, hashed: str) -> bool:
     """Returns True if plain matches the stored bcrypt hash."""
-    return _pwd_context.verify(plain, hashed)
+    return bcrypt.checkpw(_password_bytes(plain), hashed.encode())
 
 
 # ─────────────────────────────────────────────────────────────────────────────
