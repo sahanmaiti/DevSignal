@@ -47,4 +47,4 @@ Do not run these beside the pilot command, and do not activate the n8n workflow:
 
 Each exits unless `DEVSIGNAL_LEGACY_PIPELINE=1`. That switch is the private rollback path. It is not set on the API. `POST /run-pipeline` returns 410 for an operator and 403 for a client. It does not enqueue Redis work and it does not start a subprocess. Redis remains the API statistics cache. `GET /pipeline/status/{job_id}` reads `pipeline_runs` and returns the status plus the result class.
 
-`scrape_runs` is the legacy log. The new command does not write it. `/stats` reports the later of that table and `pipeline_runs` as `pipeline_last_run`.
+`scrape_runs` is the legacy log. The new command does not write it. `/stats` reports the later of that table and `pipeline_runs` as `pipeline_last_run`. A pipeline run counts once it has finished and read at least one board.

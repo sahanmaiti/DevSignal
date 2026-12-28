@@ -1,6 +1,6 @@
 # Database setup and upgrades
 
-PostgreSQL 16 is the supported major. `pgcrypto` must be allowed. Migration commands refuse any database whose name is not `devsignal_test` or `devsignal_mig_*`, so the Compose database `devsignal` is not an Alembic target. Copy data into a rehearsal database before upgrading it. Hosted cutover stays blocked: the legacy path below is a synthetic fixture, not a production clone.
+PostgreSQL 16 is the supported major. The same revisions also run on Supabase's PostgreSQL 17. `pgcrypto` must be allowed. Migration commands refuse any database whose name is not `devsignal_test` or `devsignal_mig_*`, so the Compose database `devsignal` is not an Alembic target. Copy data into a rehearsal database before upgrading it. Hosted cutover stays blocked: the legacy path below is a synthetic fixture, not a production clone.
 
 `storage/schema.sql` is the fresh-install head (file SHA-256 `f4640878aa60e7372f77025085b9a8452c02a53c6daa4b219c93162a629e7121`). Compose mounts it into the initialization directory, and PostgreSQL runs it once on an empty data volume. A database built from that file is already at head. Do not run `alembic upgrade head` against it.
 
@@ -13,7 +13,7 @@ psql -X "$DATABASE_URL" -c '\dt'
 
 ## Supported upgrades
 
-Alembic is pinned (`alembic==1.20.1`, `Mako==1.4.2`). Revisions are raw SQL. There is one head, `d2b6_drop_outbox`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
+Alembic is pinned (`alembic==1.20.1`, `Mako==1.4.3`). Revisions are raw SQL. There is one head, `d2b6_drop_outbox`. Set `ALEMBIC_DATABASE_URL` to the rehearsal database. The historical rename script lives in `alembic/history/` and is not on this head.
 
 | Start | What to run |
 |---|---|
@@ -29,6 +29,6 @@ The legacy fixture keeps job id 42 and application `11111111-1111-1111-1111-1111
 
 ## Existing data
 
-Back up and [test a restore](SELF_HOSTING.md#operate-and-recover) first. `pg_dump -Fc` and `pg_restore --exit-on-error --no-owner --no-privileges` into a second empty database is the rollback. Downgrade of the baseline revision refuses while application tables have rows. `d2b6_drop_outbox` deletes the Telegram delivery log, and its downgrade recreates that table empty. The v2/v3 scripts are historical and are not an upgrade path.
+Back up and [test a restore](SELF_HOSTING.md#operate-and-recover) first. `pg_dump -Fc` and `pg_restore --exit-on-error --no-owner --no-privileges` into a second empty database is the rollback. Use client tools at least as new as the server, because `pg_dump` 16 refuses a version 17 server. Downgrade of the baseline revision refuses while application tables have rows. `d2b6_drop_outbox` deletes the Telegram delivery log, and its downgrade recreates that table empty. The v2/v3 scripts are historical and are not an upgrade path.
 
 For schema PRs, add a revision on top of `d2b6_drop_outbox`, keep `storage/schema.sql` matched to `upgrade head` from empty, and compare both catalogs on disposable PostgreSQL 16. Track outstanding work in the [roadmap](../ROADMAP.md).
