@@ -1,0 +1,37 @@
+[
+  {"legal": "RemoteOK metadata"},
+  {
+    "id": 7001,
+    "position": "iOS Engineer",
+    "company": "Example Mobile",
+    "tags": ["swift", "swiftui"],
+    "url": "https://example.com/jobs/7001?utm_source=feed",
+    "date": "2026-12-17T12:00:00Z",
+    "location": "Worldwide",
+    "description": "<p>Build iOS apps with Swift and SwiftUI. Visa sponsorship available.</p>"
+  },
+  {
+    "id": 7002,
+    "position": "iOS Engineer",
+    "company": "Example Mobile",
+    "tags": ["swift"],
+    "url": "https://Example.com/jobs/7001/#apply",
+    "date": "2026-12-18T12:00:00Z",
+    "location": "Worldwide",
+    "description": "<p>The same listing again under a second id.</p>"
+  },
+  {
+    "id": 7003,
+    "position": "Swift Developer",
+    "tags": null,
+    "url": "https://example.com/jobs/7003",
+    "location": null
+  },
+  {
+    "id": 7004,
+    "position": "iOS Engineer",
+    "company": "No Link Example",
+    "tags": ["ios"],
+    "description": "No URL, so there is nothing to open."
+  }
+]

@@ -13,7 +13,7 @@ if os.getenv("PYTHON_DOTENV_DISABLED", "").strip().lower() not in {"1", "true", 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql://radar:radar_pass@localhost:5433/devsignal"   # BUG-2 fix: 5433 not 5432
-)
+).strip()   # A secret saved with a trailing newline would break sslrootcert.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AI (free via Groq)

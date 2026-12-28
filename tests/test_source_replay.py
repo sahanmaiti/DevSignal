@@ -30,8 +30,8 @@ def source_db():
         _drop(name)
 
 
-def _remoteok_fetch():
-    body = (FIXTURES / "remoteok_ok.json").read_bytes()
+def _remoteok_fetch(name="remoteok_ok.json"):
+    body = (FIXTURES / name).read_bytes()
     return RemoteOKScraper(transport=lambda url, timeout: FakeResponse(200, body)).collect(
         live=True
     )
@@ -145,6 +145,25 @@ def test_replay_preserves_identity(source_db):
                 (job_id,),
             )
             assert cursor.fetchone() == (application_id, "tracker note")
+
+
+def test_a_messy_feed_normalizes_the_same_way_every_time(source_db):
+    first = load_source_fetches(source_db, [_remoteok_fetch("remoteok_messy.json")]).sources[0]
+    assert first.status == "ok"
+    assert first.aliased == 1
+    assert [job["source_job_id"] for job in first.jobs] == ["7001", "7003"]
+    full, sparse = first.jobs
+    assert full["apply_link"] == "https://example.com/jobs/7001"
+    assert full["visa_sponsorship"] == "Yes"
+    # Missing fields stay blank or Unknown. Nothing is guessed.
+    assert sparse["company"] == sparse["location"] == sparse["description_raw"] == ""
+    assert sparse["visa_sponsorship"] == "Unknown"
+    assert sparse["posted_at"] is None
+
+    again = load_source_fetches(source_db, [_remoteok_fetch("remoteok_messy.json")]).sources[0]
+    assert (again.inserted, again.updated) == ([], first.inserted)
+    assert [job["job_hash"] for job in again.jobs] == [job["job_hash"] for job in first.jobs]
+    assert _count(source_db) == 2
 
 
 def test_failed_empty_and_foreign_expiry_stay_inside_one_source(source_db):

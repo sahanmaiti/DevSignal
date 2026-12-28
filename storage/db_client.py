@@ -118,6 +118,18 @@ class DBClient:
     # CONNECTION CONTEXT MANAGER
     # ─────────────────────────────────────────────────────────────────────
 
+    def _live_connection(self):
+        """A pooled connection that still answers. The server may have dropped idle ones."""
+        for _ in range(self._max_connections):
+            conn = self._pool.getconn()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                return conn
+            except psycopg2.Error:
+                self._pool.putconn(conn, close=True)
+        return self._pool.getconn()
+
     @contextmanager
     def get_conn(self):
         self._connect()
@@ -126,12 +138,12 @@ class DBClient:
             raise PoolTimeout("Timed out waiting for a database connection.")
         conn = None
         try:
-            conn = self._pool.getconn()
+            conn = self._live_connection()
             try:
                 yield conn
                 conn.commit()
             except Exception:
-                if conn is not None:
+                if not conn.closed:
                     conn.rollback()
                 raise
             finally:
@@ -662,7 +674,8 @@ class DBClient:
             cursor.execute("""
                 SELECT
                     COUNT(*)                                          AS applied_count,
-                    COUNT(CASE WHEN stage = 'replied'   THEN 1 END)  AS replied_count,
+                    -- Every stage past waiting means the company answered.
+                    COUNT(CASE WHEN stage IN ('replied', 'interview', 'offer', 'rejected') THEN 1 END) AS replied_count,
                     COUNT(CASE WHEN stage = 'interview' THEN 1 END)  AS interview_count
                 FROM applications
                 WHERE user_id = %s::uuid
@@ -706,11 +719,17 @@ class DBClient:
                 for r in cursor.fetchall()
             ]
 
-            # ── Last pipeline run ─────────────────────────────────────────
+            # ── Last run that read at least one job board ─────────────────
             cursor.execute("""
                 SELECT GREATEST(
                     (SELECT MAX(started_at) FROM scrape_runs),
-                    (SELECT MAX(finished_at) FROM pipeline_runs)
+                    (
+                        SELECT MAX(r.finished_at) FROM pipeline_runs r
+                        WHERE EXISTS (
+                            SELECT 1 FROM pipeline_source_status s
+                            WHERE s.run_id = r.id AND s.status IN ('ok', 'empty')
+                        )
+                    )
                 ) AS last_run
             """)
             last_run = cursor.fetchone()["last_run"]
