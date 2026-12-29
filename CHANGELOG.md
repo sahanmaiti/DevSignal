@@ -28,7 +28,7 @@ User-visible and maintainer-facing changes are recorded here from this audit onw
 - The app says "Found" instead of "Posted", because it shows the day DevSignal found the job.
 - The pilot smoke test runs with production settings, including TLS to the database, the two restricted roles and a database restart.
 - Passwords are hashed with bcrypt directly and Passlib is gone. Existing passwords keep working.
-- Updated FastAPI, Starlette, bcrypt, greenlet and Mako. Dependabot now proposes FastAPI and Starlette together.
+- Updated FastAPI, Starlette, bcrypt, greenlet, Mako, anyio and idna. Dependabot now proposes FastAPI and Starlette together.
 - Documented SQL bootstrap and clarified the missing license file. Owner confirmation is pending.
 - Updated eight Python security pins. The Soup Sieve 4.1.4 upgrade addresses the selector vulnerabilities flagged by dependency review. Advisory triage is tracked in the [audit](docs/OPEN_SOURCE_AUDIT.md).
 - CI runs the iOS tests on a simulator instead of only building the app.
@@ -56,5 +56,6 @@ User-visible and maintainer-facing changes are recorded here from this audit onw
 ### Security
 
 - Updated Mako to 1.4.2 for GHSA-5639-2j2p-m4mx, a path traversal that affects Windows.
+- Updated urllib3 to 2.8.1, which fixes four published vulnerabilities, and PyYAML to 6.0.5 for CVE-2026-142207.
 - Removed the retired tracked secrets file from the proposed tree, replaced the n8n header literal with a placeholder and removed database URL previews from startup and migration output. Rotate historical credentials separately. Configure private n8n credentials before importing the workflow into service.
 - The legacy pipeline server now requires the same `PIPELINE_API_KEY` as the main service. For the optional YC search fallback, supply an authorized `YC_ALGOLIA_API_KEY`. The primary YC request runs without it.
